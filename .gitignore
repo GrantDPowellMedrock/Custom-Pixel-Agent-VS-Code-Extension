@@ -2,7 +2,7 @@ out
 dist
 node_modules
 .vscode-test/
-*.vsix
+# Keep the latest .vsix in repo as distributable (don't ignore it)
 .claude/
 /logs
 /sprites-export

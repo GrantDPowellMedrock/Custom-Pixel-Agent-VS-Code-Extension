@@ -177,6 +177,59 @@ npm install && cd webview-ui && npm install && cd .. && npm run build
 ```
 Build: type-check → lint → esbuild (extension) → vite (webview). F5 for Extension Dev Host.
 
+## Version & Release Workflow
+
+Follow **semantic versioning** (SemVer): `MAJOR.MINOR.PATCH`
+- **PATCH**: bug fixes, refactors, small tweaks
+- **MINOR**: new features, new UI elements, new capabilities
+- **MAJOR**: breaking changes, major architectural overhauls
+
+**After making changes, always**:
+1. Increment the version in `package.json`
+2. Build: `npm run build`
+3. Package: `npx vsce package --no-dependencies`
+4. Commit the `.vsix` file along with the code changes (it is the distributable — lives at the repo root)
+5. Commit with a descriptive message but do NOT push/sync — the user will push when ready
+
+**Install command** (Windows/WSL):
+```
+code --install-extension "C:\\X-Files\\Repos\\~Playground\\Custom-Pixel-Agent-VS-Code-Extension\\pixel-agents-X.Y.Z.vsix" --force
+```
+
+## Recent Architecture: Agent Lifecycle & webviewRef
+
+### webviewRef Pattern
+All backend functions that post messages to the webview receive a `webviewRef: { current: vscode.Webview | undefined }` ref object instead of a raw `webview` parameter. This ensures closures (especially the periodic project scan timer in `ensureProjectScan`) always access the latest webview instance after panel recreation. The provider class has a `webviewRef` field set in `resolveWebviewView`; the `webview` getter returns `webviewRef.current` for internal use. Files updated: `PixelAgentsViewProvider.ts`, `fileWatcher.ts`, `agentManager.ts`, `transcriptParser.ts`, `timerManager.ts`.
+
+### Agent Visibility System
+`hiddenAgentIds` Set on the provider tracks which agents are hidden. Hidden agents are still tracked internally (file watching continues) but removed from the webview via `agentClosed`. Showing re-sends `agentCreated` + full state. Toggled via `toggleAgentVisibility` message from the Agent Manager modal.
+
+### Agent Manager Modal
+`webview-ui/src/components/AgentManagerModal.tsx` — separate from the Console. Shows all agents with:
+- Visibility checkbox (show/hide in pixel office)
+- Inline rename (pauses auto-refresh while editing, sets `isUserRenamed` flag)
+- Remove button
+- Source pills (VS/T/WSL), status badges, headless indicator
+- Dimmed rows for hidden agents
+
+### isUserRenamed Flag
+Added to `AgentState` and `PersistedAgent`. When true, `manualRefreshAgents` skips overwriting the label. Set to true by the rename handler. Persisted across sessions.
+
+### Console Logging System
+`src/logBuffer.ts` — ring buffer of 200 entries with typed log levels (`info`, `create`, `remove`, `reassign`, `warn`, `error`). `agentLog()` called at all agent lifecycle points. Logs displayed in `ConsoleModal.tsx` with color-coded entries and relative timestamps.
+
+### Headless Agents
+Agents created for JSONL sessions without a VS Code terminal (WSL terminal, Windows Terminal, tmux teammates). Created by `createHeadlessAgent()` in `fileWatcher.ts`. `terminalRef: null`. Start idle, skip to end of file, only track new activity. Cleaned up after 5 minutes of file inactivity with a 60-second grace period for newly created agents.
+
+### Source Detection
+`getSourceFromProjectDir()` determines agent source from the project directory encoding: `-mnt-` prefix = WSL, uppercase `C-` = Terminal/CLI, lowercase `c-` = VS Code extension.
+
+### /clear Detection
+When a new JSONL file appears and the active agent's file is stale (>5s), the active agent is reassigned to the new file. Guards: only triggers for terminal-backed agents in the same project directory.
+
+### Multi-encoding Project Scanning
+`getAllProjectDirPaths()` scans `~/.claude/projects/` and matches directories by key path segments rather than guessing exact encoding. This handles WSL (`-mnt-c-`), Windows terminal (`C--`), and VS Code extension (`c--`) encodings.
+
 ## TypeScript Constraints
 
 - No `enum` (`erasableSyntaxOnly`) — use `as const` objects
