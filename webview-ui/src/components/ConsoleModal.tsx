@@ -16,11 +16,18 @@ export interface AgentConsoleEntry {
   isVisible: boolean
 }
 
+export interface LogEntry {
+  timestamp: number
+  level: 'info' | 'create' | 'remove' | 'reassign' | 'warn' | 'error'
+  message: string
+}
+
 export interface ConsoleData {
   agents: AgentConsoleEntry[]
   scannedDirs: string[]
   knownFileCount: number
   duplicates: Array<{ file: string; agentIds: number[] }>
+  logs: LogEntry[]
 }
 
 interface ConsoleModalProps {
@@ -35,6 +42,25 @@ function sourceColor(source: string | null): string {
     case 'WSL': return '#fab387'
     default: return '#888'
   }
+}
+
+function logColor(level: LogEntry['level']): string {
+  switch (level) {
+    case 'create': return '#a6e3a1'
+    case 'remove': return '#f38ba8'
+    case 'reassign': return '#f9e2af'
+    case 'warn': return '#f9e2af'
+    case 'error': return '#fab387'
+    case 'info': return '#999'
+  }
+}
+
+function relativeTime(timestamp: number, now: number): string {
+  const ageMs = now - timestamp
+  if (ageMs < 1000) return 'just now'
+  if (ageMs < 60_000) return `${Math.round(ageMs / 1000)}s ago`
+  if (ageMs < 3_600_000) return `${Math.round(ageMs / 60_000)}m ago`
+  return `${Math.round(ageMs / 3_600_000)}h ago`
 }
 
 function statusText(agent: AgentConsoleEntry): { text: string; color: string } {
@@ -55,6 +81,7 @@ const rowStyle: React.CSSProperties = {
 export function ConsoleModal({ isOpen, onClose }: ConsoleModalProps) {
   const [data, setData] = useState<ConsoleData | null>(null)
   const [hovered, setHovered] = useState<string | null>(null)
+  const [logsOpen, setLogsOpen] = useState(false)
 
   useEffect(() => {
     if (!isOpen) return
@@ -175,6 +202,57 @@ export function ConsoleModal({ isOpen, onClose }: ConsoleModalProps) {
             {data.agents.length === 0 && (
               <div style={{ ...rowStyle, color: '#666', textAlign: 'center' }}>
                 No agents tracked.
+              </div>
+            )}
+
+            {/* Logs section */}
+            <div
+              onClick={() => setLogsOpen(!logsOpen)}
+              style={{
+                ...rowStyle,
+                borderTop: '1px solid var(--pixel-border)',
+                borderBottom: logsOpen ? '1px solid var(--pixel-border)' : '1px solid rgba(255,255,255,0.06)',
+                cursor: 'pointer',
+                display: 'flex',
+                alignItems: 'center',
+                gap: 6,
+                color: 'rgba(255,255,255,0.8)',
+                userSelect: 'none',
+              }}
+            >
+              <span style={{ display: 'inline-block', transform: logsOpen ? 'rotate(90deg)' : 'rotate(0deg)', transition: 'none', fontSize: '12px' }}>
+                {'\u25B6'}
+              </span>
+              <span>Logs ({data.logs.length})</span>
+            </div>
+            {logsOpen && (
+              <div style={{ maxHeight: 200, overflowY: 'auto' }}>
+                {data.logs.length === 0 ? (
+                  <div style={{ ...rowStyle, color: '#666', textAlign: 'center', fontSize: '14px' }}>
+                    No log entries yet.
+                  </div>
+                ) : (
+                  [...data.logs].reverse().map((entry, i) => (
+                    <div key={i} style={{
+                      padding: '2px 10px',
+                      fontSize: '14px',
+                      fontFamily: 'monospace',
+                      borderBottom: '1px solid rgba(255,255,255,0.03)',
+                      display: 'flex',
+                      gap: 8,
+                    }}>
+                      <span style={{ color: '#555', flexShrink: 0 }}>
+                        {relativeTime(entry.timestamp, Date.now())}
+                      </span>
+                      <span style={{ color: logColor(entry.level), flexShrink: 0 }}>
+                        [{entry.level}]
+                      </span>
+                      <span style={{ color: logColor(entry.level) }}>
+                        {entry.message}
+                      </span>
+                    </div>
+                  ))
+                )}
               </div>
             )}
           </div>

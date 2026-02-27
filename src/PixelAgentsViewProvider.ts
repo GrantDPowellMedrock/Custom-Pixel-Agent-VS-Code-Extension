@@ -19,6 +19,7 @@ import { loadFurnitureAssets, sendAssetsToWebview, loadFloorTiles, sendFloorTile
 import { WORKSPACE_KEY_AGENT_SEATS, GLOBAL_KEY_SOUND_ENABLED } from './constants.js';
 import { writeLayoutToFile, readLayoutFromFile, watchLayoutFile } from './layoutPersistence.js';
 import type { LayoutWatcher } from './layoutPersistence.js';
+import { agentLog, getLogs } from './logBuffer.js';
 
 export class PixelAgentsViewProvider implements vscode.WebviewViewProvider {
 	nextAgentId = { current: 1 };
@@ -47,6 +48,9 @@ export class PixelAgentsViewProvider implements vscode.WebviewViewProvider {
 	// Agent visibility (hidden agents still tracked, just not shown in webview)
 	hiddenAgentIds = new Set<number>();
 
+	// Ref object so closures always access the latest webview (survives webview recreation)
+	webviewRef: { current: vscode.Webview | undefined } = { current: undefined };
+
 	constructor(private readonly context: vscode.ExtensionContext) {}
 
 	private get extensionUri(): vscode.Uri {
@@ -54,7 +58,7 @@ export class PixelAgentsViewProvider implements vscode.WebviewViewProvider {
 	}
 
 	private get webview(): vscode.Webview | undefined {
-		return this.webviewView?.webview;
+		return this.webviewRef.current;
 	}
 
 	private persistAgents = (): void => {
@@ -63,6 +67,7 @@ export class PixelAgentsViewProvider implements vscode.WebviewViewProvider {
 
 	resolveWebviewView(webviewView: vscode.WebviewView) {
 		this.webviewView = webviewView;
+		this.webviewRef.current = webviewView.webview;
 		webviewView.webview.options = { enableScripts: true };
 		webviewView.webview.html = getWebviewContent(webviewView.webview, this.extensionUri);
 
@@ -73,7 +78,7 @@ export class PixelAgentsViewProvider implements vscode.WebviewViewProvider {
 					this.agents, this.activeAgentId, this.knownJsonlFiles,
 					this.fileWatchers, this.pollingTimers, this.waitingTimers, this.permissionTimers,
 					this.jsonlPollTimers, this.projectScanTimer,
-					this.webview, this.persistAgents,
+					this.webviewRef, this.persistAgents,
 				);
 			} else if (message.type === 'focusAgent') {
 				const agent = this.agents.get(message.id);
@@ -101,7 +106,7 @@ export class PixelAgentsViewProvider implements vscode.WebviewViewProvider {
 					this.agents, this.knownJsonlFiles,
 					this.fileWatchers, this.pollingTimers, this.waitingTimers, this.permissionTimers,
 					this.jsonlPollTimers, this.projectScanTimer, this.activeAgentId,
-					this.webview, this.persistAgents,
+					this.webviewRef, this.persistAgents,
 				);
 				// Send persisted settings to webview
 				const soundEnabled = this.context.globalState.get<boolean>(GLOBAL_KEY_SOUND_ENABLED, true);
@@ -117,7 +122,7 @@ export class PixelAgentsViewProvider implements vscode.WebviewViewProvider {
 						projectDir, this.knownJsonlFiles, this.projectScanTimer, this.activeAgentId,
 						this.nextAgentId, this.agents,
 						this.fileWatchers, this.pollingTimers, this.waitingTimers, this.permissionTimers,
-						this.webview, this.persistAgents,
+						this.webviewRef, this.persistAgents,
 					);
 
 					// Load furniture assets BEFORE sending layout
@@ -142,7 +147,7 @@ export class PixelAgentsViewProvider implements vscode.WebviewViewProvider {
 							if (!assetsRoot) {
 								console.log('[Extension] ⚠️  No assets directory found');
 								if (this.webview) {
-									sendLayout(this.context, this.webview, this.defaultLayout);
+									sendLayout(this.context, this.webviewRef, this.defaultLayout);
 									this.startLayoutWatcher();
 								}
 								return;
@@ -185,7 +190,7 @@ export class PixelAgentsViewProvider implements vscode.WebviewViewProvider {
 						// Always send saved layout (or null for default)
 						if (this.webview) {
 							console.log('[Extension] Sending saved layout');
-							sendLayout(this.context, this.webview, this.defaultLayout);
+							sendLayout(this.context, this.webviewRef, this.defaultLayout);
 							this.startLayoutWatcher();
 						}
 					})();
@@ -213,12 +218,12 @@ export class PixelAgentsViewProvider implements vscode.WebviewViewProvider {
 							}
 						} catch { /* ignore */ }
 						if (this.webview) {
-							sendLayout(this.context, this.webview, this.defaultLayout);
+							sendLayout(this.context, this.webviewRef, this.defaultLayout);
 							this.startLayoutWatcher();
 						}
 					})();
 				}
-				sendExistingAgents(this.agents, this.context, this.webview);
+				sendExistingAgents(this.agents, this.context, this.webviewRef);
 			} else if (message.type === 'requestConsoleData') {
 				this.sendConsoleData();
 			} else if (message.type === 'refreshAgents') {
@@ -227,7 +232,7 @@ export class PixelAgentsViewProvider implements vscode.WebviewViewProvider {
 					this.knownJsonlFiles,
 					this.nextAgentId, this.agents, this.activeAgentId,
 					this.fileWatchers, this.pollingTimers, this.waitingTimers, this.permissionTimers,
-					this.webview, this.persistAgents,
+					this.webviewRef, this.persistAgents,
 				);
 			} else if (message.type === 'renameAgent') {
 				const agent = this.agents.get(message.id);
@@ -237,11 +242,13 @@ export class PixelAgentsViewProvider implements vscode.WebviewViewProvider {
 					this.webview?.postMessage({ type: 'agentLabel', id: message.id, label: message.label });
 					this.persistAgents();
 					console.log(`[Pixel Agents] Renamed agent ${message.id} → "${message.label}"`);
+				agentLog('info', `Agent #${message.id} renamed → "${message.label}"`);
 				}
 			} else if (message.type === 'removeAgentFromConsole') {
 				const agent = this.agents.get(message.id);
 				if (agent) {
 					console.log(`[Pixel Agents] Removing agent ${message.id} from console`);
+				agentLog('remove', `Agent #${message.id} removed from console — ${agent.label || 'unnamed'}`);
 					// Remove from knownJsonlFiles so it can be re-detected if it becomes active again
 					this.knownJsonlFiles.delete(agent.jsonlFile);
 					removeAgent(
@@ -262,11 +269,13 @@ export class PixelAgentsViewProvider implements vscode.WebviewViewProvider {
 					const singleMap = new Map([[message.id as number, agent]]);
 					sendCurrentAgentStatuses(singleMap, this.webview);
 					console.log(`[Pixel Agents] Agent ${message.id} shown`);
+				agentLog('info', `Agent #${message.id} shown`);
 				} else {
 					// Hide: add to hidden set, despawn from webview
 					this.hiddenAgentIds.add(message.id);
 					this.webview?.postMessage({ type: 'agentClosed', id: message.id });
 					console.log(`[Pixel Agents] Agent ${message.id} hidden`);
+				agentLog('info', `Agent #${message.id} hidden`);
 				}
 			} else if (message.type === 'openSessionsFolder') {
 				const projectDir = getProjectDirPath();
@@ -421,6 +430,7 @@ export class PixelAgentsViewProvider implements vscode.WebviewViewProvider {
 				scannedDirs,
 				knownFileCount: this.knownJsonlFiles.size,
 				duplicates,
+				logs: getLogs(),
 			},
 		});
 	}

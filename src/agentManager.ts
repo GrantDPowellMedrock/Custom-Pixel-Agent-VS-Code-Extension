@@ -7,6 +7,7 @@ import { cancelWaitingTimer, cancelPermissionTimer } from './timerManager.js';
 import { startFileWatching, readNewLines, ensureProjectScan } from './fileWatcher.js';
 import { JSONL_POLL_INTERVAL_MS, TERMINAL_NAME_PREFIX, WORKSPACE_KEY_AGENTS, WORKSPACE_KEY_AGENT_SEATS } from './constants.js';
 import { migrateAndLoadLayout } from './layoutPersistence.js';
+import { agentLog } from './logBuffer.js';
 
 export function getSourceFromProjectDir(projectDir: string): 'VS' | 'T' | 'WSL' | null {
 	const dirName = path.basename(projectDir);
@@ -102,7 +103,7 @@ export function launchNewTerminal(
 	permissionTimers: Map<number, ReturnType<typeof setTimeout>>,
 	jsonlPollTimers: Map<number, ReturnType<typeof setInterval>>,
 	projectScanTimerRef: { current: ReturnType<typeof setInterval> | null },
-	webview: vscode.Webview | undefined,
+	webviewRef: { current: vscode.Webview | undefined },
 	persistAgents: () => void,
 ): void {
 	const idx = nextTerminalIndexRef.current++;
@@ -154,15 +155,16 @@ export function launchNewTerminal(
 	activeAgentIdRef.current = id;
 	persistAgents();
 	console.log(`[Pixel Agents] Agent ${id}: created for terminal ${terminal.name}`);
-	webview?.postMessage({ type: 'agentCreated', id });
+	agentLog('create', `Agent #${id} launched — terminal "${terminal.name}"`);
+	webviewRef.current?.postMessage({ type: 'agentCreated', id });
 	if (source) {
-		webview?.postMessage({ type: 'agentSource', id, source });
+		webviewRef.current?.postMessage({ type: 'agentSource', id, source });
 	}
 
 	ensureProjectScan(
 		projectDir, knownJsonlFiles, projectScanTimerRef, activeAgentIdRef,
 		nextAgentIdRef, agents, fileWatchers, pollingTimers, waitingTimers, permissionTimers,
-		webview, persistAgents,
+		webviewRef, persistAgents,
 	);
 
 	// Poll for the specific JSONL file to appear
@@ -172,8 +174,8 @@ export function launchNewTerminal(
 				console.log(`[Pixel Agents] Agent ${id}: found JSONL file ${path.basename(agent.jsonlFile)}`);
 				clearInterval(pollTimer);
 				jsonlPollTimers.delete(id);
-				startFileWatching(id, agent.jsonlFile, agents, fileWatchers, pollingTimers, waitingTimers, permissionTimers, webview);
-				readNewLines(id, agents, waitingTimers, permissionTimers, webview);
+				startFileWatching(id, agent.jsonlFile, agents, fileWatchers, pollingTimers, waitingTimers, permissionTimers, webviewRef);
+				readNewLines(id, agents, waitingTimers, permissionTimers, webviewRef);
 			}
 		} catch { /* file may not exist yet */ }
 	}, JSONL_POLL_INTERVAL_MS);
@@ -192,6 +194,8 @@ export function removeAgent(
 ): void {
 	const agent = agents.get(agentId);
 	if (!agent) return;
+
+	agentLog('remove', `Agent #${agentId} removed — ${agent.label || path.basename(agent.jsonlFile)}`);
 
 	// Stop JSONL poll timer
 	const jpTimer = jsonlPollTimers.get(agentId);
@@ -246,7 +250,7 @@ export function restoreAgents(
 	jsonlPollTimers: Map<number, ReturnType<typeof setInterval>>,
 	projectScanTimerRef: { current: ReturnType<typeof setInterval> | null },
 	activeAgentIdRef: { current: number | null },
-	webview: vscode.Webview | undefined,
+	webviewRef: { current: vscode.Webview | undefined },
 	doPersist: () => void,
 ): void {
 	const persisted = context.workspaceState.get<PersistedAgent[]>(WORKSPACE_KEY_AGENTS, []);
@@ -288,6 +292,7 @@ export function restoreAgents(
 		agents.set(p.id, agent);
 		knownJsonlFiles.add(p.jsonlFile);
 		console.log(`[Pixel Agents] Restored agent ${p.id} → terminal "${p.terminalName ?? '(headless)'}"`);
+		agentLog('create', `Agent #${p.id} restored — ${p.terminalName ?? '(headless)'} — ${agent.label || path.basename(p.jsonlFile)}`);
 
 		if (p.id > maxId) maxId = p.id;
 		// Extract terminal index from name like "Claude Code #3"
@@ -306,7 +311,7 @@ export function restoreAgents(
 			if (fs.existsSync(p.jsonlFile)) {
 				const stat = fs.statSync(p.jsonlFile);
 				agent.fileOffset = stat.size;
-				startFileWatching(p.id, p.jsonlFile, agents, fileWatchers, pollingTimers, waitingTimers, permissionTimers, webview);
+				startFileWatching(p.id, p.jsonlFile, agents, fileWatchers, pollingTimers, waitingTimers, permissionTimers, webviewRef);
 			} else {
 				// Poll for the file to appear
 				const pollTimer = setInterval(() => {
@@ -317,7 +322,7 @@ export function restoreAgents(
 							jsonlPollTimers.delete(p.id);
 							const stat = fs.statSync(agent.jsonlFile);
 							agent.fileOffset = stat.size;
-							startFileWatching(p.id, agent.jsonlFile, agents, fileWatchers, pollingTimers, waitingTimers, permissionTimers, webview);
+							startFileWatching(p.id, agent.jsonlFile, agents, fileWatchers, pollingTimers, waitingTimers, permissionTimers, webviewRef);
 						}
 					} catch { /* file may not exist yet */ }
 				}, JSONL_POLL_INTERVAL_MS);
@@ -342,7 +347,7 @@ export function restoreAgents(
 		ensureProjectScan(
 			restoredProjectDir, knownJsonlFiles, projectScanTimerRef, activeAgentIdRef,
 			nextAgentIdRef, agents, fileWatchers, pollingTimers, waitingTimers, permissionTimers,
-			webview, doPersist,
+			webviewRef, doPersist,
 		);
 	}
 }
@@ -350,9 +355,9 @@ export function restoreAgents(
 export function sendExistingAgents(
 	agents: Map<number, AgentState>,
 	context: vscode.ExtensionContext,
-	webview: vscode.Webview | undefined,
+	webviewRef: { current: vscode.Webview | undefined },
 ): void {
-	if (!webview) return;
+	if (!webviewRef.current) return;
 	const agentIds: number[] = [];
 	for (const id of agents.keys()) {
 		agentIds.push(id);
@@ -375,14 +380,14 @@ export function sendExistingAgents(
 
 	console.log(`[Pixel Agents] sendExistingAgents: agents=${JSON.stringify(agentIds)}, meta=${JSON.stringify(agentMeta)}`);
 
-	webview.postMessage({
+	webviewRef.current.postMessage({
 		type: 'existingAgents',
 		agents: agentIds,
 		agentMeta,
 		agentInfo,
 	});
 
-	sendCurrentAgentStatuses(agents, webview);
+	sendCurrentAgentStatuses(agents, webviewRef.current);
 }
 
 export function sendCurrentAgentStatuses(
@@ -429,12 +434,12 @@ export function sendCurrentAgentStatuses(
 
 export function sendLayout(
 	context: vscode.ExtensionContext,
-	webview: vscode.Webview | undefined,
+	webviewRef: { current: vscode.Webview | undefined },
 	defaultLayout?: Record<string, unknown> | null,
 ): void {
-	if (!webview) return;
+	if (!webviewRef.current) return;
 	const layout = migrateAndLoadLayout(context, defaultLayout);
-	webview.postMessage({
+	webviewRef.current.postMessage({
 		type: 'layoutLoaded',
 		layout,
 	});

@@ -6,6 +6,7 @@ import { cancelWaitingTimer, cancelPermissionTimer, clearAgentActivity } from '.
 import { processTranscriptLine } from './transcriptParser.js';
 import { FILE_WATCHER_POLL_INTERVAL_MS, PROJECT_SCAN_INTERVAL_MS } from './constants.js';
 import { getAllProjectDirPaths, readSessionName, getSourceFromProjectDir } from './agentManager.js';
+import { agentLog } from './logBuffer.js';
 
 /** Max age in ms for a JSONL file to be considered "active" (5 minutes) */
 const STALE_AGENT_THRESHOLD_MS = 5 * 60 * 1000;
@@ -18,12 +19,12 @@ export function startFileWatching(
 	pollingTimers: Map<number, ReturnType<typeof setInterval>>,
 	waitingTimers: Map<number, ReturnType<typeof setTimeout>>,
 	permissionTimers: Map<number, ReturnType<typeof setTimeout>>,
-	webview: vscode.Webview | undefined,
+	webviewRef: { current: vscode.Webview | undefined },
 ): void {
 	// Primary: fs.watch
 	try {
 		const watcher = fs.watch(filePath, () => {
-			readNewLines(agentId, agents, waitingTimers, permissionTimers, webview);
+			readNewLines(agentId, agents, waitingTimers, permissionTimers, webviewRef);
 		});
 		fileWatchers.set(agentId, watcher);
 	} catch (e) {
@@ -33,7 +34,7 @@ export function startFileWatching(
 	// Backup: poll every 2s
 	const interval = setInterval(() => {
 		if (!agents.has(agentId)) { clearInterval(interval); return; }
-		readNewLines(agentId, agents, waitingTimers, permissionTimers, webview);
+		readNewLines(agentId, agents, waitingTimers, permissionTimers, webviewRef);
 	}, FILE_WATCHER_POLL_INTERVAL_MS);
 	pollingTimers.set(agentId, interval);
 }
@@ -43,7 +44,7 @@ export function readNewLines(
 	agents: Map<number, AgentState>,
 	waitingTimers: Map<number, ReturnType<typeof setTimeout>>,
 	permissionTimers: Map<number, ReturnType<typeof setTimeout>>,
-	webview: vscode.Webview | undefined,
+	webviewRef: { current: vscode.Webview | undefined },
 ): void {
 	const agent = agents.get(agentId);
 	if (!agent) return;
@@ -68,13 +69,13 @@ export function readNewLines(
 			cancelPermissionTimer(agentId, permissionTimers);
 			if (agent.permissionSent) {
 				agent.permissionSent = false;
-				webview?.postMessage({ type: 'agentToolPermissionClear', id: agentId });
+				webviewRef.current?.postMessage({ type: 'agentToolPermissionClear', id: agentId });
 			}
 		}
 
 		for (const line of lines) {
 			if (!line.trim()) continue;
-			processTranscriptLine(agentId, line, agents, waitingTimers, permissionTimers, webview);
+			processTranscriptLine(agentId, line, agents, waitingTimers, permissionTimers, webviewRef);
 		}
 	} catch (e) {
 		console.log(`[Pixel Agents] Read error for agent ${agentId}: ${e}`);
@@ -92,7 +93,7 @@ export function ensureProjectScan(
 	pollingTimers: Map<number, ReturnType<typeof setInterval>>,
 	waitingTimers: Map<number, ReturnType<typeof setTimeout>>,
 	permissionTimers: Map<number, ReturnType<typeof setTimeout>>,
-	webview: vscode.Webview | undefined,
+	webviewRef: { current: vscode.Webview | undefined },
 	persistAgents: () => void,
 ): void {
 	if (projectScanTimerRef.current) return;
@@ -139,7 +140,7 @@ export function ensureProjectScan(
 					if ((Date.now() - stat.mtimeMs) < STALE_AGENT_THRESHOLD_MS) {
 						createHeadlessAgent(f, dir, nextAgentIdRef, agents, activeAgentIdRef,
 							fileWatchers, pollingTimers, waitingTimers, permissionTimers,
-							webview, persistAgents);
+							webviewRef, persistAgents);
 					}
 				} catch { /* ignore */ }
 			}
@@ -152,11 +153,11 @@ export function ensureProjectScan(
 			scanForNewJsonlFiles(
 				dir, knownJsonlFiles, activeAgentIdRef, nextAgentIdRef,
 				agents, fileWatchers, pollingTimers, waitingTimers, permissionTimers,
-				webview, persistAgents,
+				webviewRef, persistAgents,
 			);
 		}
 		// Clean up stale headless agents (pass knownJsonlFiles so removed agents can be re-detected)
-		cleanupStaleAgents(agents, fileWatchers, pollingTimers, waitingTimers, permissionTimers, webview, persistAgents, knownJsonlFiles);
+		cleanupStaleAgents(agents, fileWatchers, pollingTimers, waitingTimers, permissionTimers, webviewRef, persistAgents, knownJsonlFiles);
 	}, PROJECT_SCAN_INTERVAL_MS);
 }
 
@@ -170,7 +171,7 @@ function scanForNewJsonlFiles(
 	pollingTimers: Map<number, ReturnType<typeof setInterval>>,
 	waitingTimers: Map<number, ReturnType<typeof setTimeout>>,
 	permissionTimers: Map<number, ReturnType<typeof setTimeout>>,
-	webview: vscode.Webview | undefined,
+	webviewRef: { current: vscode.Webview | undefined },
 	persistAgents: () => void,
 ): void {
 	let files: string[];
@@ -227,41 +228,20 @@ function scanForNewJsonlFiles(
 
 			if (isClearReassignment && activeAgentIdRef.current !== null) {
 				console.log(`[Pixel Agents] New JSONL detected: ${path.basename(file)}, reassigning to agent ${activeAgentIdRef.current} (/clear)`);
+			agentLog('reassign', `Agent #${activeAgentIdRef.current} reassigned (/clear) → ${path.basename(file)}`);
 				reassignAgentToFile(
 					activeAgentIdRef.current, file,
 					agents, fileWatchers, pollingTimers, waitingTimers, permissionTimers,
-					webview, persistAgents,
+					webviewRef, persistAgents,
 				);
 			} else {
-				// New agent (teammate, external session, etc.) — try to adopt or create headless
-				const activeTerminal = vscode.window.activeTerminal;
-				let adopted = false;
-				if (activeTerminal) {
-					let owned = false;
-					for (const agent of agents.values()) {
-						if (agent.terminalRef === activeTerminal) {
-							owned = true;
-							break;
-						}
-					}
-					if (!owned) {
-						adoptTerminalForFile(
-							activeTerminal, file, projectDir,
-							nextAgentIdRef, agents, activeAgentIdRef,
-							fileWatchers, pollingTimers, waitingTimers, permissionTimers,
-							webview, persistAgents,
-						);
-						adopted = true;
-					}
-				}
-
-				// If no terminal adopted and file is active, create a headless agent
-				if (!adopted && isActive) {
+				// New agent — create headless if file is recently active
+				if (isActive) {
 					createHeadlessAgent(
 						file, projectDir,
 						nextAgentIdRef, agents, activeAgentIdRef,
 						fileWatchers, pollingTimers, waitingTimers, permissionTimers,
-						webview, persistAgents,
+						webviewRef, persistAgents,
 					);
 				}
 			}
@@ -280,7 +260,7 @@ function adoptTerminalForFile(
 	pollingTimers: Map<number, ReturnType<typeof setInterval>>,
 	waitingTimers: Map<number, ReturnType<typeof setTimeout>>,
 	permissionTimers: Map<number, ReturnType<typeof setTimeout>>,
-	webview: vscode.Webview | undefined,
+	webviewRef: { current: vscode.Webview | undefined },
 	persistAgents: () => void,
 ): void {
 	const id = nextAgentIdRef.current++;
@@ -312,16 +292,17 @@ function adoptTerminalForFile(
 	persistAgents();
 
 	console.log(`[Pixel Agents] Agent ${id}: adopted terminal "${terminal.name}" for ${path.basename(jsonlFile)} (label: ${label})`);
-	webview?.postMessage({ type: 'agentCreated', id });
+	agentLog('create', `Agent #${id} adopted terminal "${terminal.name}" — ${label || path.basename(jsonlFile)}`);
+	webviewRef.current?.postMessage({ type: 'agentCreated', id });
 	if (label) {
-		webview?.postMessage({ type: 'agentLabel', id, label });
+		webviewRef.current?.postMessage({ type: 'agentLabel', id, label });
 	}
 	if (source) {
-		webview?.postMessage({ type: 'agentSource', id, source });
+		webviewRef.current?.postMessage({ type: 'agentSource', id, source });
 	}
 
-	startFileWatching(id, jsonlFile, agents, fileWatchers, pollingTimers, waitingTimers, permissionTimers, webview);
-	readNewLines(id, agents, waitingTimers, permissionTimers, webview);
+	startFileWatching(id, jsonlFile, agents, fileWatchers, pollingTimers, waitingTimers, permissionTimers, webviewRef);
+	readNewLines(id, agents, waitingTimers, permissionTimers, webviewRef);
 }
 
 /** Create a headless agent (no terminal) for an active JSONL session */
@@ -335,7 +316,7 @@ function createHeadlessAgent(
 	pollingTimers: Map<number, ReturnType<typeof setInterval>>,
 	waitingTimers: Map<number, ReturnType<typeof setTimeout>>,
 	permissionTimers: Map<number, ReturnType<typeof setTimeout>>,
-	webview: vscode.Webview | undefined,
+	webviewRef: { current: vscode.Webview | undefined },
 	persistAgents: () => void,
 ): void {
 	// Deduplication: skip if any existing agent already tracks this JSONL file
@@ -380,18 +361,19 @@ function createHeadlessAgent(
 	persistAgents();
 
 	console.log(`[Pixel Agents] Agent ${id}: created headless for ${path.basename(jsonlFile)} (label: ${label})`);
-	webview?.postMessage({ type: 'agentCreated', id });
+	agentLog('create', `Agent #${id} created (headless) — ${label || path.basename(jsonlFile)}`);
+	webviewRef.current?.postMessage({ type: 'agentCreated', id });
 	if (label) {
-		webview?.postMessage({ type: 'agentLabel', id, label });
+		webviewRef.current?.postMessage({ type: 'agentLabel', id, label });
 	}
 	if (source) {
-		webview?.postMessage({ type: 'agentSource', id, source });
+		webviewRef.current?.postMessage({ type: 'agentSource', id, source });
 	}
 	// Headless agents start idle — no tools running, skipped to end of file.
 	// Without this, the character defaults to isActive=true and shows "working..."
-	webview?.postMessage({ type: 'agentStatus', id, status: 'idle' });
+	webviewRef.current?.postMessage({ type: 'agentStatus', id, status: 'idle' });
 
-	startFileWatching(id, jsonlFile, agents, fileWatchers, pollingTimers, waitingTimers, permissionTimers, webview);
+	startFileWatching(id, jsonlFile, agents, fileWatchers, pollingTimers, waitingTimers, permissionTimers, webviewRef);
 }
 
 /** Min age in ms before a headless agent can be cleaned up (protects newly created agents) */
@@ -404,7 +386,7 @@ function cleanupStaleAgents(
 	pollingTimers: Map<number, ReturnType<typeof setInterval>>,
 	waitingTimers: Map<number, ReturnType<typeof setTimeout>>,
 	permissionTimers: Map<number, ReturnType<typeof setTimeout>>,
-	webview: vscode.Webview | undefined,
+	webviewRef: { current: vscode.Webview | undefined },
 	persistAgents: () => void,
 	knownJsonlFiles: Set<string>,
 ): void {
@@ -435,6 +417,7 @@ function cleanupStaleAgents(
 	for (const agentId of toRemove) {
 		const agent = agents.get(agentId);
 		console.log(`[Pixel Agents] Removing stale headless agent ${agentId}`);
+		agentLog('remove', `Agent #${agentId} removed (stale headless) — ${agent?.label || path.basename(agent?.jsonlFile || '')}`);
 
 		// Remove from knownJsonlFiles so scanForNewJsonlFiles can re-detect
 		// this file if it becomes active again (new writes)
@@ -454,7 +437,7 @@ function cleanupStaleAgents(
 		cancelPermissionTimer(agentId, permissionTimers);
 
 		agents.delete(agentId);
-		webview?.postMessage({ type: 'agentClosed', id: agentId });
+		webviewRef.current?.postMessage({ type: 'agentClosed', id: agentId });
 	}
 
 	if (toRemove.length > 0) {
@@ -470,7 +453,7 @@ export function reassignAgentToFile(
 	pollingTimers: Map<number, ReturnType<typeof setInterval>>,
 	waitingTimers: Map<number, ReturnType<typeof setTimeout>>,
 	permissionTimers: Map<number, ReturnType<typeof setTimeout>>,
-	webview: vscode.Webview | undefined,
+	webviewRef: { current: vscode.Webview | undefined },
 	persistAgents: () => void,
 ): void {
 	const agent = agents.get(agentId);
@@ -486,7 +469,7 @@ export function reassignAgentToFile(
 	// Clear activity
 	cancelWaitingTimer(agentId, waitingTimers);
 	cancelPermissionTimer(agentId, permissionTimers);
-	clearAgentActivity(agent, agentId, permissionTimers, webview);
+	clearAgentActivity(agent, agentId, permissionTimers, webviewRef);
 
 	// Swap to new file
 	agent.jsonlFile = newFilePath;
@@ -497,14 +480,14 @@ export function reassignAgentToFile(
 	const label = readSessionName(newFilePath);
 	if (label) {
 		agent.label = label;
-		webview?.postMessage({ type: 'agentLabel', id: agentId, label });
+		webviewRef.current?.postMessage({ type: 'agentLabel', id: agentId, label });
 	}
 
 	persistAgents();
 
 	// Start watching new file
-	startFileWatching(agentId, newFilePath, agents, fileWatchers, pollingTimers, waitingTimers, permissionTimers, webview);
-	readNewLines(agentId, agents, waitingTimers, permissionTimers, webview);
+	startFileWatching(agentId, newFilePath, agents, fileWatchers, pollingTimers, waitingTimers, permissionTimers, webviewRef);
+	readNewLines(agentId, agents, waitingTimers, permissionTimers, webviewRef);
 }
 
 /** Manual refresh: re-scan for untracked agents + update names on existing agents + deduplicate */
@@ -517,7 +500,7 @@ export function manualRefreshAgents(
 	pollingTimers: Map<number, ReturnType<typeof setInterval>>,
 	waitingTimers: Map<number, ReturnType<typeof setTimeout>>,
 	permissionTimers: Map<number, ReturnType<typeof setTimeout>>,
-	webview: vscode.Webview | undefined,
+	webviewRef: { current: vscode.Webview | undefined },
 	persistAgents: () => void,
 ): void {
 	// 1. Refresh names on all existing agents
@@ -528,7 +511,7 @@ export function manualRefreshAgents(
 			const freshName = readSessionName(agent.jsonlFile);
 			if (freshName && freshName !== agent.label) {
 				agent.label = freshName;
-				webview?.postMessage({ type: 'agentLabel', id, label: freshName });
+				webviewRef.current?.postMessage({ type: 'agentLabel', id, label: freshName });
 				namesUpdated++;
 			}
 		} catch { /* ignore */ }
@@ -559,7 +542,7 @@ export function manualRefreshAgents(
 		cancelWaitingTimer(dupeId, waitingTimers);
 		cancelPermissionTimer(dupeId, permissionTimers);
 		agents.delete(dupeId);
-		webview?.postMessage({ type: 'agentClosed', id: dupeId });
+		webviewRef.current?.postMessage({ type: 'agentClosed', id: dupeId });
 	}
 
 	// 3. Scan for new untracked active JSONL files
@@ -594,7 +577,7 @@ export function manualRefreshAgents(
 						file, dir,
 						nextAgentIdRef, agents, activeAgentIdRef,
 						fileWatchers, pollingTimers, waitingTimers, permissionTimers,
-						webview, persistAgents,
+						webviewRef, persistAgents,
 					);
 					created++;
 				}
