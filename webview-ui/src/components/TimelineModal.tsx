@@ -17,6 +17,8 @@ interface TimelineModalProps {
   events: Map<number, TimelineEvent[]>
   /** Pass tick to force re-render on event changes */
   tick: number
+  /** Agent ID → display name from officeState */
+  agentLabels: Map<number, string>
 }
 
 /** Color for timeline segments based on event type/status */
@@ -153,7 +155,7 @@ const btnActive: React.CSSProperties = {
   border: '2px solid var(--pixel-accent)',
 }
 
-export function TimelineModal({ isOpen, onClose, events, tick: _tick }: TimelineModalProps) {
+export function TimelineModal({ isOpen, onClose, events, tick: _tick, agentLabels }: TimelineModalProps) {
   const [hovered, setHovered] = useState<string | null>(null)
   const [selectedScale, setSelectedScale] = useState(TIMELINE_SCALE_5MIN_SEC)
   const [tooltip, setTooltip] = useState<{ x: number; y: number; text: string } | null>(null)
@@ -163,14 +165,14 @@ export function TimelineModal({ isOpen, onClose, events, tick: _tick }: Timeline
     return [...events.keys()].sort((a, b) => a - b)
   }, [events, _tick])
 
-  // Build agent labels from events
-  const agentLabels = useMemo(() => {
+  // Use provided labels with fallback to "Agent #N"
+  const resolvedLabels = useMemo(() => {
     const labels = new Map<number, string>()
     for (const id of agentIds) {
-      labels.set(id, `Agent #${id}`)
+      labels.set(id, agentLabels.get(id) || `Agent #${id}`)
     }
     return labels
-  }, [agentIds])
+  }, [agentIds, agentLabels])
 
   // Compute time window
   const now = Date.now()
@@ -331,7 +333,7 @@ export function TimelineModal({ isOpen, onClose, events, tick: _tick }: Timeline
               const data = agentSegments.get(id)
               const segments = data?.segments || []
               const turnBoundaries = data?.turnBoundaries || []
-              const label = agentLabels.get(id) || `#${id}`
+              const label = resolvedLabels.get(id) || `#${id}`
 
               return (
                 <div

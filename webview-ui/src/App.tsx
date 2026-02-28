@@ -1,4 +1,4 @@
-import { useState, useCallback, useRef } from 'react'
+import { useState, useCallback, useRef, useMemo } from 'react'
 import { OfficeState } from './office/engine/officeState.js'
 import { OfficeCanvas } from './office/components/OfficeCanvas.js'
 import { ToolOverlay } from './office/components/ToolOverlay.js'
@@ -186,6 +186,17 @@ function App() {
 
   const officeState = getOfficeState()
 
+  // Build agent labels from officeState characters for Timeline/Stats
+  const agentLabels = useMemo(() => {
+    const labels = new Map<number, string>()
+    for (const ch of officeState.characters.values()) {
+      if (ch.isSubagent) continue
+      labels.set(ch.id, ch.label || `Agent #${ch.id}`)
+    }
+    return labels
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [agents, timeline.tick])
+
   // Force dependency on editorTickForKeyboard to propagate keyboard-triggered re-renders
   void editorTickForKeyboard
 
@@ -266,6 +277,7 @@ function App() {
         timelineTick={timeline.tick}
         getAgentStats={timeline.getAgentStats}
         getAllStats={timeline.getAllStats}
+        agentLabels={agentLabels}
       />
 
       <ToastContainer toasts={alerts.toasts} onDismiss={alerts.dismissToast} />

@@ -267,6 +267,21 @@ export function useActivityTimeline(): ActivityTimelineState {
           timestamp: now,
           details: 'active',
         })
+      } else if (msg.type === 'existingAgents') {
+        // Seed timeline entries for pre-existing agents so they appear in Stats/Timeline
+        const incoming = msg.agents as number[]
+        const info = (msg.agentInfo || {}) as Record<number, { hasActiveTools?: boolean }>
+        for (const id of incoming) {
+          if (!eventsRef.current.has(id)) {
+            const status = info[id]?.hasActiveTools ? 'active' : 'idle'
+            pushEvent({
+              type: TimelineEventType.STATUS_CHANGE,
+              agentId: id,
+              timestamp: now,
+              details: status,
+            })
+          }
+        }
       }
     }
 

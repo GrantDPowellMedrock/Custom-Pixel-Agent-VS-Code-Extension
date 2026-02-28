@@ -15,6 +15,8 @@ interface StatsModalProps {
   getAllStats: () => AgentStats
   /** Pass tick to force re-render on event changes */
   tick: number
+  /** Agent ID → display name from officeState */
+  agentLabels: Map<number, string>
 }
 
 /** Color palette for tool usage bars */
@@ -226,7 +228,7 @@ function StatsContent({ stats }: { stats: AgentStats }) {
   )
 }
 
-export function StatsModal({ isOpen, onClose, events, getAgentStats, getAllStats, tick: _tick }: StatsModalProps) {
+export function StatsModal({ isOpen, onClose, events, getAgentStats, getAllStats, tick: _tick, agentLabels }: StatsModalProps) {
   const [hovered, setHovered] = useState<string | null>(null)
   const [selectedAgentId, setSelectedAgentId] = useState<number | null>(null) // null = "All Agents"
 
@@ -311,7 +313,7 @@ export function StatsModal({ isOpen, onClose, events, getAgentStats, getAllStats
               onClick={() => setSelectedAgentId(id)}
               style={selectedAgentId === id ? tabActiveStyle : tabStyle}
             >
-              Agent #{id}
+              {agentLabels.get(id) || `Agent #${id}`}
             </button>
           ))}
         </div>

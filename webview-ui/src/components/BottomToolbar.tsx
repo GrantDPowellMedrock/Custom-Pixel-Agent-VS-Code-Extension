@@ -24,6 +24,7 @@ interface BottomToolbarProps {
   timelineTick: number
   getAgentStats: (id: number) => AgentStats
   getAllStats: () => AgentStats
+  agentLabels: Map<number, string>
 }
 
 const panelStyle: React.CSSProperties = {
@@ -75,6 +76,7 @@ export function BottomToolbar({
   timelineTick,
   getAgentStats,
   getAllStats,
+  agentLabels,
 }: BottomToolbarProps) {
   const [hovered, setHovered] = useState<string | null>(null)
   const [isSettingsOpen, setIsSettingsOpen] = useState(false)
@@ -194,6 +196,7 @@ export function BottomToolbar({
         onClose={() => setIsTimelineOpen(false)}
         events={timelineEvents}
         tick={timelineTick}
+        agentLabels={agentLabels}
       />
       <button
         onClick={() => setIsStatsOpen((v) => !v)}
@@ -218,6 +221,7 @@ export function BottomToolbar({
         getAgentStats={getAgentStats}
         getAllStats={getAllStats}
         tick={timelineTick}
+        agentLabels={agentLabels}
       />
       <button
         onClick={() => setIsConsoleOpen((v) => !v)}
