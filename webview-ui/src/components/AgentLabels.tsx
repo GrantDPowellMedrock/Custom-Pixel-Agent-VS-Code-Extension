@@ -14,6 +14,7 @@ interface AgentLabelsProps {
   zoom: number
   panRef: React.RefObject<{ x: number; y: number }>
   subagentCharacters: SubagentCharacter[]
+  pinnedNameIds: Set<number>
 }
 
 /** Format idle duration as X.Xs */
@@ -72,6 +73,7 @@ export function AgentLabels({
   zoom,
   panRef,
   subagentCharacters,
+  pinnedNameIds,
 }: AgentLabelsProps) {
   const nowRef = useRef(0)
   const [, setTick] = useState(0)
@@ -108,9 +110,19 @@ export function AgentLabels({
   const allIds = [...agents, ...subagentCharacters.map((s) => s.id)]
   const now = nowRef.current
 
+  // Skip agents that are currently hovered or selected (ToolOverlay handles those)
+  const selectedId = officeState.selectedAgentId
+  const hoveredId = officeState.hoveredAgentId
+
   return (
     <>
       {allIds.map((id) => {
+        // Only show pinned names
+        if (!pinnedNameIds.has(id)) return null
+
+        // Don't show pinned label when ToolOverlay is already visible for this agent
+        if (id === selectedId || id === hoveredId) return null
+
         const ch = officeState.characters.get(id)
         if (!ch) return null
 
@@ -149,6 +161,7 @@ export function AgentLabels({
               alignItems: 'center',
               pointerEvents: 'none',
               zIndex: 40,
+              opacity: 0.6,
             }}
           >
             <div

@@ -14,6 +14,8 @@ interface ToolOverlayProps {
   zoom: number
   panRef: React.RefObject<{ x: number; y: number }>
   onCloseAgent: (id: number) => void
+  pinnedNameIds: Set<number>
+  onTogglePinName: (id: number) => void
 }
 
 /** Derive a short human-readable activity string from tools/status */
@@ -49,6 +51,8 @@ export function ToolOverlay({
   zoom,
   panRef,
   onCloseAgent,
+  pinnedNameIds,
+  onTogglePinName,
 }: ToolOverlayProps) {
   const [, setTick] = useState(0)
   useEffect(() => {
@@ -111,6 +115,10 @@ export function ToolOverlay({
           activityText = getActivityText(id, agentTools, ch.isActive)
         }
 
+        // Agent name
+        const agentName = ch.label || `Agent #${id}`
+        const isPinned = pinnedNameIds.has(id)
+
         // Determine dot color
         const tools = agentTools[id]
         const hasPermission = subHasPermission || tools?.some((t) => t.permissionWait && !t.done)
@@ -139,6 +147,73 @@ export function ToolOverlay({
               zIndex: isSelected ? 'var(--pixel-overlay-selected-z)' : 'var(--pixel-overlay-z)',
             }}
           >
+            {/* Agent name row */}
+            <div
+              style={{
+                display: 'flex',
+                alignItems: 'center',
+                gap: 4,
+                background: 'var(--pixel-bg)',
+                border: '2px solid var(--pixel-border)',
+                borderBottom: 'none',
+                borderRadius: 0,
+                padding: '2px 6px',
+                boxShadow: 'var(--pixel-shadow)',
+                whiteSpace: 'nowrap',
+                maxWidth: 240,
+                pointerEvents: 'auto',
+              }}
+            >
+              {ch.source && !isSub && (
+                <>
+                  <span style={{ fontSize: '16px', color: 'var(--pixel-accent, #89b4fa)', fontWeight: 'bold' }}>
+                    {ch.source}
+                  </span>
+                  <span style={{ fontSize: '16px', opacity: 0.3 }}>|</span>
+                </>
+              )}
+              <span
+                style={{
+                  fontSize: '18px',
+                  fontStyle: isSub ? 'italic' : undefined,
+                  color: 'var(--vscode-foreground)',
+                  overflow: 'hidden',
+                  textOverflow: 'ellipsis',
+                }}
+              >
+                {agentName}
+              </span>
+              {/* Pin toggle */}
+              {!isSub && (
+                <button
+                  onClick={(e) => {
+                    e.stopPropagation()
+                    onTogglePinName(id)
+                  }}
+                  title={isPinned ? 'Unpin name' : 'Pin name above head'}
+                  style={{
+                    background: 'none',
+                    border: 'none',
+                    cursor: 'pointer',
+                    padding: '0 2px',
+                    fontSize: '16px',
+                    lineHeight: 1,
+                    flexShrink: 0,
+                    color: isPinned ? 'var(--pixel-accent, #89b4fa)' : 'rgba(255,255,255,0.3)',
+                    pointerEvents: 'auto',
+                  }}
+                  onMouseEnter={(e) => {
+                    if (!isPinned) (e.currentTarget as HTMLElement).style.color = 'rgba(255,255,255,0.6)'
+                  }}
+                  onMouseLeave={(e) => {
+                    if (!isPinned) (e.currentTarget as HTMLElement).style.color = 'rgba(255,255,255,0.3)'
+                  }}
+                >
+                  {isPinned ? '\u{1F4CC}' : '\u{1F4CC}'}
+                </button>
+              )}
+            </div>
+            {/* Activity status row */}
             <div
               style={{
                 display: 'flex',

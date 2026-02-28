@@ -125,6 +125,15 @@ function App() {
   const { agents, selectedAgent, agentTools, agentStatuses, subagentTools, subagentCharacters, layoutReady, loadedAssets } = useExtensionMessages(getOfficeState, editor.setLastSavedLayout, isEditDirty)
 
   const [isDebugMode, setIsDebugMode] = useState(false)
+  const [pinnedNameIds, setPinnedNameIds] = useState<Set<number>>(new Set())
+  const handleTogglePinName = useCallback((id: number) => {
+    setPinnedNameIds(prev => {
+      const next = new Set(prev)
+      if (next.has(id)) next.delete(id)
+      else next.add(id)
+      return next
+    })
+  }, [])
 
   const handleToggleDebugMode = useCallback(() => setIsDebugMode((prev) => !prev), [])
 
@@ -299,6 +308,7 @@ function App() {
         zoom={editor.zoom}
         panRef={editor.panRef}
         subagentCharacters={subagentCharacters}
+        pinnedNameIds={pinnedNameIds}
       />
 
       <ToolOverlay
@@ -310,6 +320,8 @@ function App() {
         zoom={editor.zoom}
         panRef={editor.panRef}
         onCloseAgent={handleCloseAgent}
+        pinnedNameIds={pinnedNameIds}
+        onTogglePinName={handleTogglePinName}
       />
 
       {isDebugMode && (
