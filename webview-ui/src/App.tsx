@@ -17,7 +17,7 @@ import { DebugView } from './components/DebugView.js'
 import { AgentLabels } from './components/AgentLabels.js'
 import { Minimap } from './components/Minimap.js'
 import { ToastContainer } from './components/ToastContainer.js'
-import { RoomTabs } from './components/RoomTabs.js'
+// RoomTabs removed — room management moved to BottomToolbar Agents menu
 import { useAlerts } from './hooks/useAlerts.js'
 import { useActivityTimeline } from './hooks/useActivityTimeline.js'
 import type { AmbianceSettings } from './office/types.js'
@@ -157,7 +157,13 @@ function App() {
     vscode.postMessage({ type: 'saveAmbianceSettings', settings })
   }, [])
 
-  const { agents, selectedAgent, agentTools, agentStatuses, subagentTools, subagentCharacters, layoutReady, loadedAssets, labelTick, roomState } = useExtensionMessages(getOfficeState, editor.setLastSavedLayout, isEditDirty, alerts.fireAlert, alerts.setAlertSettings, handleLoadPinnedIds, handleLoadAmbianceSettings)
+  // Minimap state — declared early so the load callback can reference setShowMinimap
+  const [showMinimap, setShowMinimap] = useState(true)
+  const handleLoadMinimapEnabled = useCallback((enabled: boolean) => {
+    setShowMinimap(enabled)
+  }, [])
+
+  const { agents, selectedAgent, agentTools, agentStatuses, subagentTools, subagentCharacters, layoutReady, loadedAssets, labelTick, roomState } = useExtensionMessages(getOfficeState, editor.setLastSavedLayout, isEditDirty, alerts.fireAlert, alerts.setAlertSettings, handleLoadPinnedIds, handleLoadAmbianceSettings, handleLoadMinimapEnabled)
 
   // Auto-pin new agents: when agents list changes, pin any new agent IDs
   const prevAgentsRef = useRef<number[]>([])
@@ -180,8 +186,13 @@ function App() {
   }, [pinnedNameIds])
 
   const [isDebugMode, setIsDebugMode] = useState(false)
-  const [showMinimap, setShowMinimap] = useState(true)
-  const handleToggleMinimap = useCallback(() => setShowMinimap((prev) => !prev), [])
+  const handleToggleMinimap = useCallback(() => {
+    setShowMinimap((prev) => {
+      const next = !prev
+      vscode.postMessage({ type: 'saveMinimapEnabled', enabled: next })
+      return next
+    })
+  }, [])
   const handleMinimapPanChange = useCallback((x: number, y: number) => {
     editor.panRef.current = { x, y }
   }, [editor.panRef])
@@ -316,17 +327,6 @@ function App() {
 
       <ZoomControls zoom={editor.zoom} onZoomChange={editor.handleZoomChange} />
 
-      {roomState.rooms.length > 0 && (
-        <RoomTabs
-          rooms={roomState.rooms}
-          activeRoomId={roomState.activeRoomId}
-          onSwitchRoom={handleSwitchRoom}
-          onCreateRoom={handleCreateRoom}
-          onDeleteRoom={handleDeleteRoom}
-          onRenameRoom={handleRenameRoom}
-        />
-      )}
-
       {/* Vignette overlay */}
       <div
         style={{
@@ -359,6 +359,13 @@ function App() {
         ambianceSettings={ambianceSettings}
         onAmbianceChange={handleAmbianceChange}
         activeAgentNames={activeAgentNames}
+        rooms={roomState.rooms}
+        activeRoomId={roomState.activeRoomId}
+        agentRoomAssignments={roomState.agentRoomAssignments}
+        onSwitchRoom={handleSwitchRoom}
+        onCreateRoom={handleCreateRoom}
+        onDeleteRoom={handleDeleteRoom}
+        onRenameRoom={handleRenameRoom}
       />
 
       <ToastContainer toasts={alerts.toasts} onDismiss={alerts.dismissToast} />

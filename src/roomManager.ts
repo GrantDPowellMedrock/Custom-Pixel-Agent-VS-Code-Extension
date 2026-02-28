@@ -66,12 +66,26 @@ export function saveRoomSystem(system: RoomSystem): void {
 	}
 }
 
-/** Create a new room with a default empty layout */
-export function createRoom(system: RoomSystem, name: string): Room {
+/** Create a new room, optionally cloning sourceLayout (deep-copy with new furniture UIDs) */
+export function createRoom(system: RoomSystem, name: string, sourceLayout?: Record<string, unknown>): Room {
+	let layout: Record<string, unknown>;
+	if (sourceLayout) {
+		layout = JSON.parse(JSON.stringify(sourceLayout)) as Record<string, unknown>;
+		// Re-UID all furniture items so they don't conflict with the source room
+		if (Array.isArray(layout.furniture)) {
+			for (const item of layout.furniture as Array<Record<string, unknown>>) {
+				if (item.uid) {
+					item.uid = crypto.randomUUID();
+				}
+			}
+		}
+	} else {
+		layout = { version: 1, cols: 20, rows: 11, tiles: [], furniture: [] };
+	}
 	const room: Room = {
 		id: crypto.randomUUID(),
 		name,
-		layout: { version: 1, cols: 20, rows: 11, tiles: [], furniture: [] },
+		layout,
 	};
 	system.rooms.push(room);
 	return room;

@@ -17,9 +17,9 @@ import {
 } from './agentManager.js';
 import { ensureProjectScan, manualRefreshAgents } from './fileWatcher.js';
 import { loadFurnitureAssets, sendAssetsToWebview, loadFloorTiles, sendFloorTilesToWebview, loadWallTiles, sendWallTilesToWebview, loadCharacterSprites, sendCharacterSpritesToWebview, loadDefaultLayout } from './assetLoader.js';
-import { WORKSPACE_KEY_AGENT_SEATS, GLOBAL_KEY_SOUND_ENABLED, GLOBAL_KEY_ALERT_SETTINGS, GLOBAL_KEY_PINNED_AGENTS, GLOBAL_KEY_AMBIANCE_SETTINGS, DEFAULT_SERVER_PORT } from './constants.js';
+import { WORKSPACE_KEY_AGENT_SEATS, GLOBAL_KEY_SOUND_ENABLED, GLOBAL_KEY_ALERT_SETTINGS, GLOBAL_KEY_PINNED_AGENTS, GLOBAL_KEY_AMBIANCE_SETTINGS, GLOBAL_KEY_MINIMAP_ENABLED, GLOBAL_KEY_SERVER_ENABLED, DEFAULT_SERVER_PORT } from './constants.js';
 import { PixelAgentServer } from './httpServer.js';
-import { loadProfiles, saveProfiles, matchProfile, createProfile, updateProfileStats, deleteProfile } from './profileManager.js';
+import { loadProfiles, saveProfiles, matchProfile, matchProfileByOriginalName, createProfile, updateProfileStats, deleteProfile } from './profileManager.js';
 import type { AgentProfile } from './profileManager.js';
 import { writeLayoutToFile, readLayoutFromFile, watchLayoutFile } from './layoutPersistence.js';
 import type { LayoutWatcher } from './layoutPersistence.js';
@@ -101,339 +101,7 @@ export class PixelAgentsViewProvider implements vscode.WebviewViewProvider {
 		webviewView.webview.html = getWebviewContent(webviewView.webview, this.extensionUri);
 
 		webviewView.webview.onDidReceiveMessage(async (message) => {
-			if (message.type === 'openClaude') {
-				launchNewTerminal(
-					this.nextAgentId, this.nextTerminalIndex,
-					this.agents, this.activeAgentId, this.knownJsonlFiles,
-					this.fileWatchers, this.pollingTimers, this.waitingTimers, this.permissionTimers,
-					this.jsonlPollTimers, this.projectScanTimer,
-					this.webviewRef, this.persistAgents,
-				);
-			} else if (message.type === 'focusAgent') {
-				const agent = this.agents.get(message.id);
-				if (agent?.terminalRef) {
-					agent.terminalRef.show();
-				}
-			} else if (message.type === 'closeAgent') {
-				const agent = this.agents.get(message.id);
-				if (agent?.terminalRef) {
-					agent.terminalRef.dispose();
-				}
-			} else if (message.type === 'saveAgentSeats') {
-				// Store seat assignments in a separate key (never touched by persistAgents)
-				console.log(`[Pixel Agents] saveAgentSeats:`, JSON.stringify(message.seats));
-				this.context.workspaceState.update(WORKSPACE_KEY_AGENT_SEATS, message.seats);
-			} else if (message.type === 'saveLayout') {
-				this.layoutWatcher?.markOwnWrite();
-				writeLayoutToFile(message.layout as Record<string, unknown>);
-				// Also save to active room in room system
-				if (this.roomSystem) {
-					const activeRoom = getRoom(this.roomSystem, this.roomSystem.activeRoomId);
-					if (activeRoom) {
-						activeRoom.layout = message.layout as Record<string, unknown>;
-						saveRoomSystem(this.roomSystem);
-					}
-				}
-			} else if (message.type === 'setSoundEnabled') {
-				this.context.globalState.update(GLOBAL_KEY_SOUND_ENABLED, message.enabled);
-			} else if (message.type === 'saveAlertSettings') {
-				this.context.globalState.update(GLOBAL_KEY_ALERT_SETTINGS, message.settings);
-			} else if (message.type === 'savePinnedAgents') {
-				this.context.globalState.update(GLOBAL_KEY_PINNED_AGENTS, message.pinnedIds);
-			} else if (message.type === 'saveAmbianceSettings') {
-				this.context.globalState.update(GLOBAL_KEY_AMBIANCE_SETTINGS, message.settings);
-			} else if (message.type === 'toggleServer') {
-				this.toggleServer();
-			} else if (message.type === 'requestProfiles') {
-				this.profiles = loadProfiles();
-				this.webview?.postMessage({ type: 'profilesLoaded', profiles: this.profiles });
-			} else if (message.type === 'deleteProfile') {
-				this.profiles = deleteProfile(this.profiles, message.profileId);
-				saveProfiles(this.profiles);
-				this.webview?.postMessage({ type: 'profilesLoaded', profiles: this.profiles });
-			} else if (message.type === 'switchRoom') {
-				if (!this.roomSystem) return;
-				this.roomSystem.activeRoomId = message.roomId;
-				saveRoomSystem(this.roomSystem);
-				const room = getRoom(this.roomSystem, message.roomId);
-				if (room) {
-					this.layoutWatcher?.markOwnWrite();
-					writeLayoutToFile(room.layout);
-					this.webview?.postMessage({ type: 'layoutLoaded', layout: room.layout });
-				}
-			} else if (message.type === 'createRoom') {
-				if (!this.roomSystem) return;
-				createRoomFn(this.roomSystem, message.name || 'New Room');
-				saveRoomSystem(this.roomSystem);
-				this.sendRoomList();
-			} else if (message.type === 'deleteRoom') {
-				if (!this.roomSystem) return;
-				const wasActive = this.roomSystem.activeRoomId === message.roomId;
-				if (deleteRoomFn(this.roomSystem, message.roomId)) {
-					saveRoomSystem(this.roomSystem);
-					this.sendRoomList();
-					// If the deleted room was active, send the new active room's layout
-					if (wasActive) {
-						const newActive = getRoom(this.roomSystem, this.roomSystem.activeRoomId);
-						if (newActive) {
-							this.layoutWatcher?.markOwnWrite();
-							writeLayoutToFile(newActive.layout);
-							this.webview?.postMessage({ type: 'layoutLoaded', layout: newActive.layout });
-						}
-					}
-				}
-			} else if (message.type === 'renameRoom') {
-				if (!this.roomSystem) return;
-				renameRoomFn(this.roomSystem, message.roomId, message.name);
-				saveRoomSystem(this.roomSystem);
-				this.sendRoomList();
-			} else if (message.type === 'setAgentRoom') {
-				if (!this.roomSystem) return;
-				setAgentRoom(this.roomSystem, message.agentId, message.roomId);
-				saveRoomSystem(this.roomSystem);
-				this.sendRoomList();
-			} else if (message.type === 'webviewReady') {
-				restoreAgents(
-					this.context,
-					this.nextAgentId, this.nextTerminalIndex,
-					this.agents, this.knownJsonlFiles,
-					this.fileWatchers, this.pollingTimers, this.waitingTimers, this.permissionTimers,
-					this.jsonlPollTimers, this.projectScanTimer, this.activeAgentId,
-					this.webviewRef, this.persistAgents,
-				);
-				// Send persisted settings to webview
-				const soundEnabled = this.context.globalState.get<boolean>(GLOBAL_KEY_SOUND_ENABLED, true);
-				const alertSettings = this.context.globalState.get(GLOBAL_KEY_ALERT_SETTINGS);
-				const pinnedAgentIds = this.context.globalState.get<number[]>(GLOBAL_KEY_PINNED_AGENTS);
-				const ambianceSettings = this.context.globalState.get(GLOBAL_KEY_AMBIANCE_SETTINGS);
-				this.webview?.postMessage({ type: 'settingsLoaded', soundEnabled, alertSettings: alertSettings ?? null, pinnedAgentIds: pinnedAgentIds ?? null, ambianceSettings: ambianceSettings ?? null });
-
-				// Ensure project scan runs even with no restored agents (to adopt external terminals)
-				const projectDir = getProjectDirPath();
-				const workspaceRoot = vscode.workspace.workspaceFolders?.[0]?.uri.fsPath;
-				console.log('[Extension] workspaceRoot:', workspaceRoot);
-				console.log('[Extension] projectDir:', projectDir);
-				if (projectDir) {
-					ensureProjectScan(
-						projectDir, this.knownJsonlFiles, this.projectScanTimer, this.activeAgentId,
-						this.nextAgentId, this.agents,
-						this.fileWatchers, this.pollingTimers, this.waitingTimers, this.permissionTimers,
-						this.webviewRef, this.persistAgents,
-					);
-
-					// Load furniture assets BEFORE sending layout
-					(async () => {
-						try {
-							console.log('[Extension] Loading furniture assets...');
-							const extensionPath = this.extensionUri.fsPath;
-							console.log('[Extension] extensionPath:', extensionPath);
-
-							// Check bundled location first: extensionPath/dist/assets/
-							const bundledAssetsDir = path.join(extensionPath, 'dist', 'assets');
-							let assetsRoot: string | null = null;
-							if (fs.existsSync(bundledAssetsDir)) {
-								console.log('[Extension] Found bundled assets at dist/');
-								assetsRoot = path.join(extensionPath, 'dist');
-							} else if (workspaceRoot) {
-								// Fall back to workspace root (development or external assets)
-								console.log('[Extension] Trying workspace for assets...');
-								assetsRoot = workspaceRoot;
-							}
-
-							if (!assetsRoot) {
-								console.log('[Extension] ⚠️  No assets directory found');
-								if (this.webview) {
-									sendLayout(this.context, this.webviewRef, this.defaultLayout);
-									this.startLayoutWatcher();
-								}
-								return;
-							}
-
-							console.log('[Extension] Using assetsRoot:', assetsRoot);
-
-							// Load bundled default layout
-							this.defaultLayout = loadDefaultLayout(assetsRoot);
-
-							// Load character sprites
-							const charSprites = await loadCharacterSprites(assetsRoot);
-							if (charSprites && this.webview) {
-								console.log('[Extension] Character sprites loaded, sending to webview');
-								sendCharacterSpritesToWebview(this.webview, charSprites);
-							}
-
-							// Load floor tiles
-							const floorTiles = await loadFloorTiles(assetsRoot);
-							if (floorTiles && this.webview) {
-								console.log('[Extension] Floor tiles loaded, sending to webview');
-								sendFloorTilesToWebview(this.webview, floorTiles);
-							}
-
-							// Load wall tiles
-							const wallTiles = await loadWallTiles(assetsRoot);
-							if (wallTiles && this.webview) {
-								console.log('[Extension] Wall tiles loaded, sending to webview');
-								sendWallTilesToWebview(this.webview, wallTiles);
-							}
-
-							const assets = await loadFurnitureAssets(assetsRoot);
-							if (assets && this.webview) {
-								console.log('[Extension] ✅ Assets loaded, sending to webview');
-								sendAssetsToWebview(this.webview, assets);
-							}
-						} catch (err) {
-							console.error('[Extension] ❌ Error loading assets:', err);
-						}
-						// Always send saved layout (or null for default)
-						if (this.webview) {
-							console.log('[Extension] Sending saved layout');
-							sendLayout(this.context, this.webviewRef, this.defaultLayout);
-							this.startLayoutWatcher();
-						}
-					})();
-				} else {
-					// No project dir — still try to load floor/wall tiles, then send saved layout
-					(async () => {
-						try {
-							const ep = this.extensionUri.fsPath;
-							const bundled = path.join(ep, 'dist', 'assets');
-							if (fs.existsSync(bundled)) {
-								const distRoot = path.join(ep, 'dist');
-								this.defaultLayout = loadDefaultLayout(distRoot);
-								const cs = await loadCharacterSprites(distRoot);
-								if (cs && this.webview) {
-									sendCharacterSpritesToWebview(this.webview, cs);
-								}
-								const ft = await loadFloorTiles(distRoot);
-								if (ft && this.webview) {
-									sendFloorTilesToWebview(this.webview, ft);
-								}
-								const wt = await loadWallTiles(distRoot);
-								if (wt && this.webview) {
-									sendWallTilesToWebview(this.webview, wt);
-								}
-							}
-						} catch { /* ignore */ }
-						if (this.webview) {
-							sendLayout(this.context, this.webviewRef, this.defaultLayout);
-							this.startLayoutWatcher();
-						}
-					})();
-				}
-				// Load profiles for profile matching
-			this.profiles = loadProfiles();
-
-			// Load room system and send to webview
-			this.roomSystem = loadRoomSystem(this.defaultLayout);
-			this.sendRoomList();
-
-			sendExistingAgents(this.agents, this.context, this.webviewRef, this.profiles);
-			} else if (message.type === 'requestConsoleData') {
-				this.sendConsoleData();
-			} else if (message.type === 'refreshAgents') {
-				console.log('[Pixel Agents] Manual refresh requested');
-				manualRefreshAgents(
-					this.knownJsonlFiles,
-					this.nextAgentId, this.agents, this.activeAgentId,
-					this.fileWatchers, this.pollingTimers, this.waitingTimers, this.permissionTimers,
-					this.webviewRef, this.persistAgents,
-				);
-			} else if (message.type === 'renameAgent') {
-				const agent = this.agents.get(message.id);
-				if (agent) {
-					agent.label = message.label;
-					agent.isUserRenamed = true;
-					this.webview?.postMessage({ type: 'agentLabel', id: message.id, label: message.label });
-					// Profile matching on rename: update or create profile
-					const profile = matchProfile(this.profiles, message.label);
-					if (profile) {
-						profile.lifetimeStats.lastSeen = Date.now();
-						saveProfiles(this.profiles);
-					} else {
-						// Create new profile
-						const seatMeta = this.context.workspaceState.get<Record<string, { palette?: number; hueShift?: number; seatId?: string }>>(WORKSPACE_KEY_AGENT_SEATS, {});
-						const meta = seatMeta[message.id];
-						const newProfile = createProfile(message.label, meta?.palette ?? 0, meta?.hueShift ?? 0, meta?.seatId ?? null);
-						this.profiles.push(newProfile);
-						saveProfiles(this.profiles);
-					}
-					this.persistAgents();
-					console.log(`[Pixel Agents] Renamed agent ${message.id} → "${message.label}"`);
-				agentLog('info', `Agent #${message.id} renamed → "${message.label}"`);
-				}
-			} else if (message.type === 'removeAgentFromConsole') {
-				const agent = this.agents.get(message.id);
-				if (agent) {
-					console.log(`[Pixel Agents] Removing agent ${message.id} from console`);
-				agentLog('remove', `Agent #${message.id} removed from console — ${agent.label || 'unnamed'}`);
-					this.updateAgentProfile(agent);
-					// Remove from knownJsonlFiles so it can be re-detected if it becomes active again
-					this.knownJsonlFiles.delete(agent.jsonlFile);
-					removeAgent(
-						message.id, this.agents,
-						this.fileWatchers, this.pollingTimers, this.waitingTimers, this.permissionTimers,
-						this.jsonlPollTimers, this.persistAgents,
-					);
-					this.webview?.postMessage({ type: 'agentClosed', id: message.id });
-				}
-			} else if (message.type === 'toggleAgentVisibility') {
-				const agent = this.agents.get(message.id);
-				if (!agent) return;
-				if (message.visible) {
-					// Show: remove from hidden set, re-create in webview
-					this.hiddenAgentIds.delete(message.id);
-					this.webview?.postMessage({ type: 'agentCreated', id: message.id });
-					// Re-send all state (label, source, tools, waiting)
-					const singleMap = new Map([[message.id as number, agent]]);
-					sendCurrentAgentStatuses(singleMap, this.webview);
-					console.log(`[Pixel Agents] Agent ${message.id} shown`);
-				agentLog('info', `Agent #${message.id} shown`);
-				} else {
-					// Hide: add to hidden set, despawn from webview
-					this.hiddenAgentIds.add(message.id);
-					this.webview?.postMessage({ type: 'agentClosed', id: message.id });
-					console.log(`[Pixel Agents] Agent ${message.id} hidden`);
-				agentLog('info', `Agent #${message.id} hidden`);
-				}
-			} else if (message.type === 'openSessionsFolder') {
-				const projectDir = getProjectDirPath();
-				if (projectDir && fs.existsSync(projectDir)) {
-					vscode.env.openExternal(vscode.Uri.file(projectDir));
-				}
-			} else if (message.type === 'exportLayout') {
-				const layout = readLayoutFromFile();
-				if (!layout) {
-					vscode.window.showWarningMessage('Pixel Agents: No saved layout to export.');
-					return;
-				}
-				const uri = await vscode.window.showSaveDialog({
-					filters: { 'JSON Files': ['json'] },
-					defaultUri: vscode.Uri.file(path.join(os.homedir(), 'pixel-agents-layout.json')),
-				});
-				if (uri) {
-					fs.writeFileSync(uri.fsPath, JSON.stringify(layout, null, 2), 'utf-8');
-					vscode.window.showInformationMessage('Pixel Agents: Layout exported successfully.');
-				}
-			} else if (message.type === 'importLayout') {
-				const uris = await vscode.window.showOpenDialog({
-					filters: { 'JSON Files': ['json'] },
-					canSelectMany: false,
-				});
-				if (!uris || uris.length === 0) return;
-				try {
-					const raw = fs.readFileSync(uris[0].fsPath, 'utf-8');
-					const imported = JSON.parse(raw) as Record<string, unknown>;
-					if (imported.version !== 1 || !Array.isArray(imported.tiles)) {
-						vscode.window.showErrorMessage('Pixel Agents: Invalid layout file.');
-						return;
-					}
-					this.layoutWatcher?.markOwnWrite();
-					writeLayoutToFile(imported);
-					this.webview?.postMessage({ type: 'layoutLoaded', layout: imported });
-					vscode.window.showInformationMessage('Pixel Agents: Layout imported successfully.');
-				} catch {
-					vscode.window.showErrorMessage('Pixel Agents: Failed to read or parse layout file.');
-				}
-			}
+			await this.handleWebviewMessage(message);
 		});
 
 		vscode.window.onDidChangeActiveTerminal((terminal) => {
@@ -466,6 +134,386 @@ export class PixelAgentsViewProvider implements vscode.WebviewViewProvider {
 		});
 	}
 
+	/** Handle messages from webview or HTTP browser clients */
+	async handleWebviewMessage(message: Record<string, unknown>): Promise<void> {
+		if (message.type === 'openClaude') {
+			launchNewTerminal(
+				this.nextAgentId, this.nextTerminalIndex,
+				this.agents, this.activeAgentId, this.knownJsonlFiles,
+				this.fileWatchers, this.pollingTimers, this.waitingTimers, this.permissionTimers,
+				this.jsonlPollTimers, this.projectScanTimer,
+				this.webviewRef, this.persistAgents,
+			);
+		} else if (message.type === 'focusAgent') {
+			const agent = this.agents.get(message.id as number);
+			if (agent?.terminalRef) {
+				agent.terminalRef.show();
+			}
+		} else if (message.type === 'closeAgent') {
+			const agent = this.agents.get(message.id as number);
+			if (agent?.terminalRef) {
+				agent.terminalRef.dispose();
+			}
+		} else if (message.type === 'saveAgentSeats') {
+			console.log(`[Pixel Agents] saveAgentSeats:`, JSON.stringify(message.seats));
+			this.context.workspaceState.update(WORKSPACE_KEY_AGENT_SEATS, message.seats);
+		} else if (message.type === 'saveLayout') {
+			this.layoutWatcher?.markOwnWrite();
+			writeLayoutToFile(message.layout as Record<string, unknown>);
+			if (this.roomSystem) {
+				const activeRoom = getRoom(this.roomSystem, this.roomSystem.activeRoomId);
+				if (activeRoom) {
+					activeRoom.layout = message.layout as Record<string, unknown>;
+					saveRoomSystem(this.roomSystem);
+				}
+			}
+		} else if (message.type === 'setSoundEnabled') {
+			this.context.globalState.update(GLOBAL_KEY_SOUND_ENABLED, message.enabled);
+		} else if (message.type === 'saveAlertSettings') {
+			this.context.globalState.update(GLOBAL_KEY_ALERT_SETTINGS, message.settings);
+		} else if (message.type === 'savePinnedAgents') {
+			this.context.globalState.update(GLOBAL_KEY_PINNED_AGENTS, message.pinnedIds);
+		} else if (message.type === 'saveAmbianceSettings') {
+			this.context.globalState.update(GLOBAL_KEY_AMBIANCE_SETTINGS, message.settings);
+		} else if (message.type === 'saveMinimapEnabled') {
+			this.context.globalState.update(GLOBAL_KEY_MINIMAP_ENABLED, message.enabled);
+		} else if (message.type === 'toggleServer') {
+			this.toggleServer();
+		} else if (message.type === 'requestProfiles') {
+			this.profiles = loadProfiles();
+			this.webview?.postMessage({ type: 'profilesLoaded', profiles: this.profiles });
+		} else if (message.type === 'deleteProfile') {
+			this.profiles = deleteProfile(this.profiles, message.profileId as string);
+			saveProfiles(this.profiles);
+			this.webview?.postMessage({ type: 'profilesLoaded', profiles: this.profiles });
+		} else if (message.type === 'switchRoom') {
+			if (!this.roomSystem) return;
+			this.roomSystem.activeRoomId = message.roomId as string;
+			saveRoomSystem(this.roomSystem);
+			const room = getRoom(this.roomSystem, message.roomId as string);
+			if (room) {
+				this.layoutWatcher?.markOwnWrite();
+				writeLayoutToFile(room.layout);
+				this.webview?.postMessage({ type: 'layoutLoaded', layout: room.layout });
+			}
+		} else if (message.type === 'createRoom') {
+			if (!this.roomSystem) return;
+			const activeRoom = getRoom(this.roomSystem, this.roomSystem.activeRoomId);
+			createRoomFn(this.roomSystem, (message.name as string) || 'New Room', activeRoom?.layout);
+			saveRoomSystem(this.roomSystem);
+			this.sendRoomList();
+		} else if (message.type === 'deleteRoom') {
+			if (!this.roomSystem) return;
+			const wasActive = this.roomSystem.activeRoomId === message.roomId;
+			if (deleteRoomFn(this.roomSystem, message.roomId as string)) {
+				saveRoomSystem(this.roomSystem);
+				this.sendRoomList();
+				if (wasActive) {
+					const newActive = getRoom(this.roomSystem, this.roomSystem.activeRoomId);
+					if (newActive) {
+						this.layoutWatcher?.markOwnWrite();
+						writeLayoutToFile(newActive.layout);
+						this.webview?.postMessage({ type: 'layoutLoaded', layout: newActive.layout });
+					}
+				}
+			}
+		} else if (message.type === 'renameRoom') {
+			if (!this.roomSystem) return;
+			renameRoomFn(this.roomSystem, message.roomId as string, message.name as string);
+			saveRoomSystem(this.roomSystem);
+			this.sendRoomList();
+		} else if (message.type === 'setAgentRoom') {
+			if (!this.roomSystem) return;
+			setAgentRoom(this.roomSystem, message.agentId as number, message.roomId as string);
+			saveRoomSystem(this.roomSystem);
+			this.sendRoomList();
+		} else if (message.type === 'webviewReady') {
+			restoreAgents(
+				this.context,
+				this.nextAgentId, this.nextTerminalIndex,
+				this.agents, this.knownJsonlFiles,
+				this.fileWatchers, this.pollingTimers, this.waitingTimers, this.permissionTimers,
+				this.jsonlPollTimers, this.projectScanTimer, this.activeAgentId,
+				this.webviewRef, this.persistAgents,
+			);
+			const soundEnabled = this.context.globalState.get<boolean>(GLOBAL_KEY_SOUND_ENABLED, true);
+			const alertSettings = this.context.globalState.get(GLOBAL_KEY_ALERT_SETTINGS);
+			const pinnedAgentIds = this.context.globalState.get<number[]>(GLOBAL_KEY_PINNED_AGENTS);
+			const ambianceSettings = this.context.globalState.get(GLOBAL_KEY_AMBIANCE_SETTINGS);
+			const minimapEnabled = this.context.globalState.get<boolean>(GLOBAL_KEY_MINIMAP_ENABLED, true);
+			this.webview?.postMessage({ type: 'settingsLoaded', soundEnabled, alertSettings: alertSettings ?? null, pinnedAgentIds: pinnedAgentIds ?? null, ambianceSettings: ambianceSettings ?? null, minimapEnabled });
+
+			// Auto-start server if it was enabled when VS Code last closed
+			const serverWasEnabled = this.context.globalState.get<boolean>(GLOBAL_KEY_SERVER_ENABLED, false);
+			if (serverWasEnabled && !this.server?.getUrl()) {
+				this.toggleServer();
+			}
+
+			const projectDir = getProjectDirPath();
+			const workspaceRoot = vscode.workspace.workspaceFolders?.[0]?.uri.fsPath;
+			console.log('[Extension] workspaceRoot:', workspaceRoot);
+			console.log('[Extension] projectDir:', projectDir);
+			if (projectDir) {
+				ensureProjectScan(
+					projectDir, this.knownJsonlFiles, this.projectScanTimer, this.activeAgentId,
+					this.nextAgentId, this.agents,
+					this.fileWatchers, this.pollingTimers, this.waitingTimers, this.permissionTimers,
+					this.webviewRef, this.persistAgents,
+				);
+
+				(async () => {
+					try {
+						console.log('[Extension] Loading furniture assets...');
+						const extensionPath = this.extensionUri.fsPath;
+						console.log('[Extension] extensionPath:', extensionPath);
+						const bundledAssetsDir = path.join(extensionPath, 'dist', 'assets');
+						let assetsRoot: string | null = null;
+						if (fs.existsSync(bundledAssetsDir)) {
+							console.log('[Extension] Found bundled assets at dist/');
+							assetsRoot = path.join(extensionPath, 'dist');
+						} else if (workspaceRoot) {
+							console.log('[Extension] Trying workspace for assets...');
+							assetsRoot = workspaceRoot;
+						}
+
+						if (!assetsRoot) {
+							console.log('[Extension] ⚠️  No assets directory found');
+							if (this.webview) {
+								sendLayout(this.context, this.webviewRef, this.defaultLayout);
+								this.startLayoutWatcher();
+							}
+							return;
+						}
+
+						console.log('[Extension] Using assetsRoot:', assetsRoot);
+						this.defaultLayout = loadDefaultLayout(assetsRoot);
+
+						const charSprites = await loadCharacterSprites(assetsRoot);
+						if (charSprites && this.webview) {
+							console.log('[Extension] Character sprites loaded, sending to webview');
+							sendCharacterSpritesToWebview(this.webview, charSprites);
+						}
+
+						const floorTiles = await loadFloorTiles(assetsRoot);
+						if (floorTiles && this.webview) {
+							console.log('[Extension] Floor tiles loaded, sending to webview');
+							sendFloorTilesToWebview(this.webview, floorTiles);
+						}
+
+						const wallTiles = await loadWallTiles(assetsRoot);
+						if (wallTiles && this.webview) {
+							console.log('[Extension] Wall tiles loaded, sending to webview');
+							sendWallTilesToWebview(this.webview, wallTiles);
+						}
+
+						const assets = await loadFurnitureAssets(assetsRoot);
+						if (assets && this.webview) {
+							console.log('[Extension] ✅ Assets loaded, sending to webview');
+							sendAssetsToWebview(this.webview, assets);
+						}
+					} catch (err) {
+						console.error('[Extension] ❌ Error loading assets:', err);
+					}
+					if (this.webview) {
+						console.log('[Extension] Sending saved layout');
+						sendLayout(this.context, this.webviewRef, this.defaultLayout);
+						this.startLayoutWatcher();
+					}
+				})();
+			} else {
+				(async () => {
+					try {
+						const ep = this.extensionUri.fsPath;
+						const bundled = path.join(ep, 'dist', 'assets');
+						if (fs.existsSync(bundled)) {
+							const distRoot = path.join(ep, 'dist');
+							this.defaultLayout = loadDefaultLayout(distRoot);
+							const cs = await loadCharacterSprites(distRoot);
+							if (cs && this.webview) {
+								sendCharacterSpritesToWebview(this.webview, cs);
+							}
+							const ft = await loadFloorTiles(distRoot);
+							if (ft && this.webview) {
+								sendFloorTilesToWebview(this.webview, ft);
+							}
+							const wt = await loadWallTiles(distRoot);
+							if (wt && this.webview) {
+								sendWallTilesToWebview(this.webview, wt);
+							}
+						}
+					} catch { /* ignore */ }
+					if (this.webview) {
+						sendLayout(this.context, this.webviewRef, this.defaultLayout);
+						this.startLayoutWatcher();
+					}
+				})();
+			}
+			this.profiles = loadProfiles();
+			this.roomSystem = loadRoomSystem(this.defaultLayout);
+			this.sendRoomList();
+			sendExistingAgents(this.agents, this.context, this.webviewRef, this.profiles);
+		} else if (message.type === 'requestConsoleData') {
+			this.sendConsoleData();
+		} else if (message.type === 'refreshAgents') {
+			console.log('[Pixel Agents] Manual refresh requested');
+			manualRefreshAgents(
+				this.knownJsonlFiles,
+				this.nextAgentId, this.agents, this.activeAgentId,
+				this.fileWatchers, this.pollingTimers, this.waitingTimers, this.permissionTimers,
+				this.webviewRef, this.persistAgents,
+			);
+		} else if (message.type === 'renameAgent') {
+			const agent = this.agents.get(message.id as number);
+			if (agent) {
+				const previousLabel = agent.label;
+				agent.label = message.label as string;
+				agent.isUserRenamed = true;
+				this.webview?.postMessage({ type: 'agentLabel', id: message.id, label: message.label });
+				const profile = matchProfile(this.profiles, message.label as string);
+				if (profile) {
+					if (previousLabel && !profile.originalName) {
+						profile.originalName = previousLabel;
+					}
+					profile.lifetimeStats.lastSeen = Date.now();
+					saveProfiles(this.profiles);
+				} else {
+					const seatMeta = this.context.workspaceState.get<Record<string, { palette?: number; hueShift?: number; seatId?: string }>>(WORKSPACE_KEY_AGENT_SEATS, {});
+					const meta = seatMeta[message.id as number];
+					const newProfile = createProfile(message.label as string, meta?.palette ?? 0, meta?.hueShift ?? 0, meta?.seatId ?? null, previousLabel ?? undefined);
+					this.profiles.push(newProfile);
+					saveProfiles(this.profiles);
+				}
+				this.persistAgents();
+				console.log(`[Pixel Agents] Renamed agent ${message.id} → "${message.label}"`);
+				agentLog('info', `Agent #${message.id} renamed → "${message.label}"`);
+			}
+		} else if (message.type === 'removeAgentFromConsole') {
+			const agent = this.agents.get(message.id as number);
+			if (agent) {
+				console.log(`[Pixel Agents] Removing agent ${message.id} from console`);
+				agentLog('remove', `Agent #${message.id} removed from console — ${agent.label || 'unnamed'}`);
+				this.updateAgentProfile(agent);
+				this.knownJsonlFiles.delete(agent.jsonlFile);
+				removeAgent(
+					message.id as number, this.agents,
+					this.fileWatchers, this.pollingTimers, this.waitingTimers, this.permissionTimers,
+					this.jsonlPollTimers, this.persistAgents,
+				);
+				this.webview?.postMessage({ type: 'agentClosed', id: message.id });
+			}
+		} else if (message.type === 'toggleAgentVisibility') {
+			const agent = this.agents.get(message.id as number);
+			if (!agent) return;
+			if (message.visible) {
+				this.hiddenAgentIds.delete(message.id as number);
+				this.webview?.postMessage({ type: 'agentCreated', id: message.id });
+				const singleMap = new Map([[message.id as number, agent]]);
+				sendCurrentAgentStatuses(singleMap, this.webview);
+				console.log(`[Pixel Agents] Agent ${message.id} shown`);
+				agentLog('info', `Agent #${message.id} shown`);
+			} else {
+				this.hiddenAgentIds.add(message.id as number);
+				this.webview?.postMessage({ type: 'agentClosed', id: message.id });
+				console.log(`[Pixel Agents] Agent ${message.id} hidden`);
+				agentLog('info', `Agent #${message.id} hidden`);
+			}
+		} else if (message.type === 'openSessionsFolder') {
+			const projectDir = getProjectDirPath();
+			if (projectDir && fs.existsSync(projectDir)) {
+				vscode.env.openExternal(vscode.Uri.file(projectDir));
+			}
+		} else if (message.type === 'exportLayout') {
+			const layout = readLayoutFromFile();
+			if (!layout) {
+				vscode.window.showWarningMessage('Pixel Agents: No saved layout to export.');
+				return;
+			}
+			const uri = await vscode.window.showSaveDialog({
+				filters: { 'JSON Files': ['json'] },
+				defaultUri: vscode.Uri.file(path.join(os.homedir(), 'pixel-agents-layout.json')),
+			});
+			if (uri) {
+				fs.writeFileSync(uri.fsPath, JSON.stringify(layout, null, 2), 'utf-8');
+				vscode.window.showInformationMessage('Pixel Agents: Layout exported successfully.');
+			}
+		} else if (message.type === 'importLayout') {
+			const uris = await vscode.window.showOpenDialog({
+				filters: { 'JSON Files': ['json'] },
+				canSelectMany: false,
+			});
+			if (!uris || uris.length === 0) return;
+			try {
+				const raw = fs.readFileSync(uris[0].fsPath, 'utf-8');
+				const imported = JSON.parse(raw) as Record<string, unknown>;
+				if (imported.version !== 1 || !Array.isArray(imported.tiles)) {
+					vscode.window.showErrorMessage('Pixel Agents: Invalid layout file.');
+					return;
+				}
+				this.layoutWatcher?.markOwnWrite();
+				writeLayoutToFile(imported);
+				this.webview?.postMessage({ type: 'layoutLoaded', layout: imported });
+				vscode.window.showInformationMessage('Pixel Agents: Layout imported successfully.');
+			} catch {
+				vscode.window.showErrorMessage('Pixel Agents: Failed to read or parse layout file.');
+			}
+		}
+	}
+
+	/** Replay full state to HTTP server SSE clients (called when new client connects) */
+	private replayStateToServer(): void {
+		if (!this.server) return;
+		// Replay settings
+		const soundEnabled = this.context.globalState.get<boolean>(GLOBAL_KEY_SOUND_ENABLED, true);
+		const alertSettings = this.context.globalState.get(GLOBAL_KEY_ALERT_SETTINGS);
+		const ambianceSettings = this.context.globalState.get(GLOBAL_KEY_AMBIANCE_SETTINGS);
+		this.server.broadcast({ type: 'settingsLoaded', soundEnabled, alertSettings: alertSettings ?? null, pinnedAgentIds: null, ambianceSettings: ambianceSettings ?? null });
+
+		// Replay room list
+		if (this.roomSystem) {
+			this.server.broadcast({
+				type: 'roomSystemLoaded',
+				rooms: this.roomSystem.rooms.map(r => ({ id: r.id, name: r.name })),
+				activeRoomId: this.roomSystem.activeRoomId,
+				agentRoomAssignments: this.roomSystem.agentRoomAssignments,
+			});
+		}
+
+		// Replay existing agents
+		const agentIds: number[] = [];
+		for (const id of this.agents.keys()) agentIds.push(id);
+		agentIds.sort((a, b) => a - b);
+		const agentMeta = this.context.workspaceState.get<Record<string, { palette?: number; hueShift?: number; seatId?: string }>>(WORKSPACE_KEY_AGENT_SEATS, {});
+		const agentInfo: Record<number, { label?: string | null; source?: string | null; hasActiveTools?: boolean; isError?: boolean }> = {};
+		for (const [id, agent] of this.agents) {
+			let isError = false;
+			try { fs.statSync(agent.jsonlFile); } catch { isError = true; }
+			agentInfo[id] = { label: agent.label, source: agent.source, hasActiveTools: agent.activeToolStatuses.size > 0 || agent.isWaiting, isError };
+		}
+		this.server.broadcast({ type: 'existingAgents', agents: agentIds, agentMeta, agentInfo });
+
+		// Replay layout
+		const layout = readLayoutFromFile();
+		if (layout) {
+			this.server.broadcast({ type: 'layoutLoaded', layout });
+		}
+
+		// Replay agent statuses
+		for (const [agentId, agent] of this.agents) {
+			for (const [toolId, status] of agent.activeToolStatuses) {
+				this.server.broadcast({ type: 'agentToolStart', id: agentId, toolId, status });
+			}
+			if (agent.isWaiting) {
+				this.server.broadcast({ type: 'agentStatus', id: agentId, status: 'waiting' });
+			}
+			if (agent.label) {
+				this.server.broadcast({ type: 'agentLabel', id: agentId, label: agent.label });
+			}
+			if (agent.source) {
+				this.server.broadcast({ type: 'agentSource', id: agentId, source: agent.source });
+			}
+		}
+	}
+
 	/** Send message to both webview and HTTP server SSE clients */
 	broadcastMessage(msg: object): void {
 		this.webview?.postMessage(msg);
@@ -495,10 +543,19 @@ export class PixelAgentsViewProvider implements vscode.WebviewViewProvider {
 			this.server = null;
 			this.serverStatusBar?.dispose();
 			this.serverStatusBar = null;
+			this.context.globalState.update(GLOBAL_KEY_SERVER_ENABLED, false);
 			vscode.window.showInformationMessage('Pixel Agents: Localhost server stopped.');
 		} else {
 			const distPath = path.join(this.extensionUri.fsPath, 'dist');
 			this.server = new PixelAgentServer();
+			// Register message handler so browser clients can interact
+			this.server.onMessage((msg) => {
+				this.handleWebviewMessage(msg);
+			});
+			// Replay full state when a new SSE client connects
+			this.server.onClientConnect(() => {
+				this.replayStateToServer();
+			});
 			const url = this.server.start(DEFAULT_SERVER_PORT, distPath);
 			vscode.window.showInformationMessage(`Pixel Agents: Server started at ${url}`);
 			// Status bar
@@ -507,6 +564,7 @@ export class PixelAgentsViewProvider implements vscode.WebviewViewProvider {
 			this.serverStatusBar.tooltip = 'Pixel Agents Server — click to copy URL';
 			this.serverStatusBar.command = 'pixel-agents.toggleServer';
 			this.serverStatusBar.show();
+			this.context.globalState.update(GLOBAL_KEY_SERVER_ENABLED, true);
 		}
 	}
 

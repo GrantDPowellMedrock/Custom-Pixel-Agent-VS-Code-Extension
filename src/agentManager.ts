@@ -9,7 +9,7 @@ import { JSONL_POLL_INTERVAL_MS, TERMINAL_NAME_PREFIX, WORKSPACE_KEY_AGENTS, WOR
 import { migrateAndLoadLayout } from './layoutPersistence.js';
 import { agentLog } from './logBuffer.js';
 import type { AgentProfile } from './profileManager.js';
-import { matchProfile } from './profileManager.js';
+import { matchProfile, matchProfileByOriginalName } from './profileManager.js';
 
 export interface ProjectGroup {
 	dirBasename: string;
@@ -454,7 +454,18 @@ export function sendExistingAgents(
 
 		// Apply profile preferences if agent has a label and matching profile
 		if (profiles && agent.label) {
-			const profile = matchProfile(profiles, agent.label);
+			// First try exact name match, then try originalName match for renamed agents
+			let profile = matchProfile(profiles, agent.label);
+			if (!profile && !agent.isUserRenamed) {
+				// Agent has an auto-detected label — check if a profile remembers this as originalName
+				profile = matchProfileByOriginalName(profiles, agent.label);
+				if (profile) {
+					// Apply the user-given name from the profile
+					agent.label = profile.name;
+					agent.isUserRenamed = true;
+					agentInfo[id].label = profile.name;
+				}
+			}
 			if (profile) {
 				const meta = agentMeta[id] || {};
 				// Only apply profile preferences if no workspace-specific override exists

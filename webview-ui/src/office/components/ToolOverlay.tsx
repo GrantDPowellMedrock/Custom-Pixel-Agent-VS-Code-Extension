@@ -157,11 +157,11 @@ export function ToolOverlay({
                 border: '2px solid var(--pixel-border)',
                 borderBottom: 'none',
                 borderRadius: 0,
-                padding: '2px 6px',
-                boxShadow: 'var(--pixel-shadow)',
+                padding: '2px 8px',
                 whiteSpace: 'nowrap',
                 maxWidth: 240,
                 pointerEvents: 'auto',
+                alignSelf: 'stretch',
               }}
             >
               {ch.source && !isSub && (
@@ -224,10 +224,11 @@ export function ToolOverlay({
                   ? '2px solid var(--pixel-border-light)'
                   : '2px solid var(--pixel-border)',
                 borderRadius: 0,
-                padding: isSelected ? '3px 6px 3px 8px' : '3px 8px',
+                padding: '3px 8px',
                 boxShadow: 'var(--pixel-shadow)',
                 whiteSpace: 'nowrap',
-                maxWidth: 220,
+                maxWidth: 240,
+                alignSelf: 'stretch',
               }}
             >
               {dotColor && (

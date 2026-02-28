@@ -39,6 +39,9 @@ export const GLOBAL_KEY_ALERT_SETTINGS = 'pixel-agents.alertSettings';
 export const GLOBAL_KEY_PINNED_AGENTS = 'pixel-agents.pinnedAgentIds';
 export const GLOBAL_KEY_AMBIANCE_SETTINGS = 'pixel-agents.ambianceSettings';
 
+// ── Settings Persistence (continued) ─────────────────────
+export const GLOBAL_KEY_MINIMAP_ENABLED = 'pixel-agents.minimapEnabled';
+
 // ── Localhost Server ──────────────────────────────────────
 export const DEFAULT_SERVER_PORT = 7842;
 export const GLOBAL_KEY_SERVER_ENABLED = 'pixel-agents.serverEnabled';

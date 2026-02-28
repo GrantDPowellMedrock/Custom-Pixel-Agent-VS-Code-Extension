@@ -7,6 +7,8 @@ import { AlertSettingsModal } from './AlertSettingsModal.js'
 import { TimelineModal } from './TimelineModal.js'
 import { StatsModal } from './StatsModal.js'
 import { ProfileModal } from './ProfileModal.js'
+import { RoomManagerModal } from './RoomManagerModal.js'
+import type { RoomInfo } from './RoomManagerModal.js'
 
 interface BottomToolbarProps {
   isEditMode: boolean
@@ -29,6 +31,13 @@ interface BottomToolbarProps {
   ambianceSettings: AmbianceSettings
   onAmbianceChange: (settings: AmbianceSettings) => void
   activeAgentNames: Set<string>
+  rooms: RoomInfo[]
+  activeRoomId: string
+  agentRoomAssignments: Record<number, string>
+  onSwitchRoom: (roomId: string) => void
+  onCreateRoom: () => void
+  onDeleteRoom: (roomId: string) => void
+  onRenameRoom: (roomId: string, name: string) => void
 }
 
 const panelStyle: React.CSSProperties = {
@@ -98,6 +107,13 @@ export function BottomToolbar({
   ambianceSettings,
   onAmbianceChange,
   activeAgentNames,
+  rooms,
+  activeRoomId,
+  agentRoomAssignments,
+  onSwitchRoom,
+  onCreateRoom,
+  onDeleteRoom,
+  onRenameRoom,
 }: BottomToolbarProps) {
   const [hovered, setHovered] = useState<string | null>(null)
   const [isSettingsOpen, setIsSettingsOpen] = useState(false)
@@ -107,6 +123,7 @@ export function BottomToolbar({
   const [isTimelineOpen, setIsTimelineOpen] = useState(false)
   const [isStatsOpen, setIsStatsOpen] = useState(false)
   const [isProfilesOpen, setIsProfilesOpen] = useState(false)
+  const [isRoomsOpen, setIsRoomsOpen] = useState(false)
   const [isAgentsMenuOpen, setIsAgentsMenuOpen] = useState(false)
 
   const agentsMenuRef = useRef<HTMLDivElement>(null)
@@ -255,6 +272,22 @@ export function BottomToolbar({
             >
               Agent Profiles
             </button>
+            {rooms.length > 0 && (
+              <button
+                onClick={() => {
+                  setIsRoomsOpen((v) => !v)
+                  setIsAgentsMenuOpen(false)
+                }}
+                onMouseEnter={() => setHovered('menu-rooms')}
+                onMouseLeave={() => setHovered(null)}
+                style={{
+                  ...menuItemStyle,
+                  background: hovered === 'menu-rooms' ? 'var(--pixel-btn-hover-bg)' : menuItemStyle.background,
+                }}
+              >
+                Manage Rooms
+              </button>
+            )}
             <button
               onClick={() => {
                 setIsConsoleOpen((v) => !v)
@@ -332,6 +365,9 @@ export function BottomToolbar({
       <AgentManagerModal
         isOpen={isAgentsOpen}
         onClose={() => setIsAgentsOpen(false)}
+        rooms={rooms}
+        agentRoomAssignments={agentRoomAssignments}
+        activeRoomId={activeRoomId}
       />
       <AlertSettingsModal
         isOpen={isAlertsOpen}
@@ -365,6 +401,16 @@ export function BottomToolbar({
         isOpen={isProfilesOpen}
         onClose={() => setIsProfilesOpen(false)}
         activeAgentNames={activeAgentNames}
+      />
+      <RoomManagerModal
+        isOpen={isRoomsOpen}
+        onClose={() => setIsRoomsOpen(false)}
+        rooms={rooms}
+        activeRoomId={activeRoomId}
+        onSwitchRoom={onSwitchRoom}
+        onCreateRoom={onCreateRoom}
+        onDeleteRoom={onDeleteRoom}
+        onRenameRoom={onRenameRoom}
       />
     </div>
   )

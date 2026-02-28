@@ -16,6 +16,7 @@ export interface AgentProfileStats {
 export interface AgentProfile {
 	id: string;
 	name: string;
+	originalName?: string;
 	preferredPalette: number;
 	preferredHueShift: number;
 	preferredSeatId: string | null;
@@ -63,16 +64,24 @@ export function matchProfile(profiles: AgentProfile[], label: string): AgentProf
 	return profiles.find(p => p.name.toLowerCase() === lower) ?? null;
 }
 
+/** Find a profile by its originalName (the auto-detected label before user rename) */
+export function matchProfileByOriginalName(profiles: AgentProfile[], originalName: string): AgentProfile | null {
+	const lower = originalName.toLowerCase();
+	return profiles.find(p => p.originalName && p.originalName.toLowerCase() === lower) ?? null;
+}
+
 /** Create a new profile */
 export function createProfile(
 	label: string,
 	palette: number,
 	hueShift: number,
 	seatId: string | null,
+	originalName?: string,
 ): AgentProfile {
 	return {
 		id: crypto.randomUUID(),
 		name: label,
+		originalName,
 		preferredPalette: palette,
 		preferredHueShift: hueShift,
 		preferredSeatId: seatId,

@@ -2,9 +2,17 @@ import { useState, useEffect, useRef, useCallback } from 'react'
 import { vscode } from '../vscodeApi.js'
 import type { AgentConsoleEntry, ConsoleData, ProjectGroupInfo } from './ConsoleModal.js'
 
+interface RoomInfo {
+  id: string
+  name: string
+}
+
 interface AgentManagerModalProps {
   isOpen: boolean
   onClose: () => void
+  rooms?: RoomInfo[]
+  agentRoomAssignments?: Record<number, string>
+  activeRoomId?: string
 }
 
 function sourceColor(source: string | null): string {
@@ -76,7 +84,7 @@ function buildSortedGroups(
   return { sortedKeys, agentsByGroup, groupInfoMap }
 }
 
-export function AgentManagerModal({ isOpen, onClose }: AgentManagerModalProps) {
+export function AgentManagerModal({ isOpen, onClose, rooms, agentRoomAssignments, activeRoomId }: AgentManagerModalProps) {
   const [data, setData] = useState<ConsoleData | null>(null)
   const [editingId, setEditingId] = useState<number | null>(null)
   const [editValue, setEditValue] = useState('')
@@ -285,6 +293,38 @@ export function AgentManagerModal({ isOpen, onClose }: AgentManagerModalProps) {
         }}>
           {st.text}
         </span>
+
+        {/* Room assignment dropdown */}
+        {rooms && rooms.length > 1 && (
+          <select
+            value={agentRoomAssignments?.[agent.id] || activeRoomId || ''}
+            onChange={(e) => {
+              e.stopPropagation()
+              vscode.postMessage({ type: 'setAgentRoom', agentId: agent.id, roomId: e.target.value })
+              // Optimistic update
+              if (data && agentRoomAssignments) {
+                agentRoomAssignments[agent.id] = e.target.value
+              }
+            }}
+            onClick={(e) => e.stopPropagation()}
+            style={{
+              fontSize: '16px',
+              background: 'var(--pixel-btn-bg)',
+              color: 'var(--pixel-text)',
+              border: '1px solid rgba(255,255,255,0.15)',
+              borderRadius: 0,
+              padding: '1px 4px',
+              cursor: 'pointer',
+              fontFamily: 'inherit',
+              maxWidth: 100,
+            }}
+            title="Assign to room"
+          >
+            {rooms.map(room => (
+              <option key={room.id} value={room.id}>{room.name}</option>
+            ))}
+          </select>
+        )}
 
         {/* Remove */}
         <button

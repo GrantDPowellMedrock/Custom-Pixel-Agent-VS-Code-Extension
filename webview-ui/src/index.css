@@ -7,6 +7,15 @@
 }
 
 :root {
+  /* VS Code variables — provide defaults for standalone browser mode */
+  --vscode-foreground: #cdd6f4;
+  --vscode-editor-background: #1e1e2e;
+  --vscode-charts-yellow: #cca700;
+  --vscode-charts-blue: #3794ff;
+  --vscode-charts-green: #89d185;
+  --vscode-list-activeSelectionBackground: rgba(255, 255, 255, 0.04);
+  --vscode-widget-border: rgba(255, 255, 255, 0.12);
+
   --pixel-bg: #1e1e2e;
   --pixel-border: #4a4a6a;
   --pixel-border-light: #6a6a8a;
@@ -59,6 +68,8 @@ html, body, #root {
   height: 100%;
   overflow: hidden;
   font-family: 'FS Pixel Sans', sans-serif;
+  background: var(--vscode-editor-background, #1e1e2e);
+  color: var(--vscode-foreground, #cdd6f4);
 }
 
 * {

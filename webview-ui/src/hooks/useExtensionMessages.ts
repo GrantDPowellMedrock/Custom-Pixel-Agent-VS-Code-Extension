@@ -91,6 +91,7 @@ export function useExtensionMessages(
   onAlertSettingsLoaded?: (settings: AlertSettings) => void,
   onPinnedAgentIdsLoaded?: (ids: number[]) => void,
   onAmbianceSettingsLoaded?: (settings: AmbianceSettings) => void,
+  onMinimapEnabledLoaded?: (enabled: boolean) => void,
 ): ExtensionMessageState {
   const [agents, setAgents] = useState<number[]>([])
   const [selectedAgent, setSelectedAgent] = useState<number | null>(null)
@@ -115,6 +116,8 @@ export function useExtensionMessages(
   onPinnedAgentIdsLoadedRef.current = onPinnedAgentIdsLoaded
   const onAmbianceSettingsLoadedRef = useRef(onAmbianceSettingsLoaded)
   onAmbianceSettingsLoadedRef.current = onAmbianceSettingsLoaded
+  const onMinimapEnabledLoadedRef = useRef(onMinimapEnabledLoaded)
+  onMinimapEnabledLoadedRef.current = onMinimapEnabledLoaded
 
   useEffect(() => {
     // Buffer agents from existingAgents until layout is loaded
@@ -419,17 +422,17 @@ export function useExtensionMessages(
       } else if (msg.type === 'settingsLoaded') {
         const soundOn = msg.soundEnabled as boolean
         setSoundEnabled(soundOn)
-        // Load alert settings if present
         if (msg.alertSettings) {
           onAlertSettingsLoadedRef.current?.(msg.alertSettings as AlertSettings)
         }
-        // Load pinned agent IDs if present
         if (msg.pinnedAgentIds) {
           onPinnedAgentIdsLoadedRef.current?.(msg.pinnedAgentIds as number[])
         }
-        // Load ambiance settings if present
         if (msg.ambianceSettings) {
           onAmbianceSettingsLoadedRef.current?.(msg.ambianceSettings as AmbianceSettings)
+        }
+        if (msg.minimapEnabled !== undefined) {
+          onMinimapEnabledLoadedRef.current?.(msg.minimapEnabled as boolean)
         }
       } else if (msg.type === 'roomSystemLoaded') {
         setRoomState({

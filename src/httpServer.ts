@@ -25,9 +25,17 @@ interface SSEClient {
 const BROWSER_SHIM_SCRIPT = `
 <script>
 (function() {
-  // Shim acquireVsCodeApi for browser mode (read-only, no-op postMessage)
+  // Shim acquireVsCodeApi for browser mode — postMessage routes through HTTP server
   window.acquireVsCodeApi = function() {
-    return { postMessage: function() {} };
+    return {
+      postMessage: function(msg) {
+        fetch('/api/message', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify(msg)
+        }).catch(function() {});
+      }
+    };
   };
   // Connect to SSE endpoint for live updates
   var es = new EventSource('/api/events');
@@ -50,6 +58,18 @@ export class PixelAgentServer {
 	private nextClientId = 1;
 	private port = 0;
 	private distPath = '';
+	private messageHandler: ((message: Record<string, unknown>) => void) | null = null;
+	private connectHandler: (() => void) | null = null;
+
+	/** Register a handler for messages received from browser clients */
+	onMessage(handler: (message: Record<string, unknown>) => void): void {
+		this.messageHandler = handler;
+	}
+
+	/** Register a handler called when a new SSE client connects (for state replay) */
+	onClientConnect(handler: () => void): void {
+		this.connectHandler = handler;
+	}
 
 	/** Start the server. Returns the URL. */
 	start(port: number, distPath: string): string {
@@ -91,6 +111,8 @@ export class PixelAgentServer {
 			this.server.close();
 			this.server = null;
 		}
+		this.messageHandler = null;
+		this.connectHandler = null;
 		console.log('[Pixel Agents Server] Stopped');
 	}
 
@@ -124,6 +146,15 @@ export class PixelAgentServer {
 
 		// CORS headers for local development
 		res.setHeader('Access-Control-Allow-Origin', '*');
+		res.setHeader('Access-Control-Allow-Methods', 'GET, POST, OPTIONS');
+		res.setHeader('Access-Control-Allow-Headers', 'Content-Type');
+
+		// Handle CORS preflight
+		if (req.method === 'OPTIONS') {
+			res.writeHead(204);
+			res.end();
+			return;
+		}
 
 		// SSE endpoint
 		if (url === '/api/events') {
@@ -131,8 +162,34 @@ export class PixelAgentServer {
 			return;
 		}
 
+		// Message endpoint (browser → extension)
+		if (url === '/api/message' && req.method === 'POST') {
+			this.handleMessage(req, res);
+			return;
+		}
+
 		// Static file serving
 		this.serveStatic(url, res);
+	}
+
+	private handleMessage(req: http.IncomingMessage, res: http.ServerResponse): void {
+		let body = '';
+		req.on('data', (chunk: Buffer) => {
+			body += chunk.toString();
+		});
+		req.on('end', () => {
+			try {
+				const message = JSON.parse(body) as Record<string, unknown>;
+				if (this.messageHandler) {
+					this.messageHandler(message);
+				}
+				res.writeHead(200, { 'Content-Type': 'application/json' });
+				res.end('{"ok":true}');
+			} catch {
+				res.writeHead(400, { 'Content-Type': 'application/json' });
+				res.end('{"error":"Invalid JSON"}');
+			}
+		});
 	}
 
 	private handleSSE(res: http.ServerResponse): void {
@@ -147,6 +204,11 @@ export class PixelAgentServer {
 		this.clients.push(client);
 
 		console.log(`[Pixel Agents Server] SSE client ${clientId} connected (total: ${this.clients.length})`);
+
+		// Notify provider to replay state for the new client
+		if (this.connectHandler) {
+			this.connectHandler();
+		}
 
 		// Send heartbeat to keep connection alive
 		const heartbeat = setInterval(() => {
