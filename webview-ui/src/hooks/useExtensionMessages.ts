@@ -76,6 +76,7 @@ export function useExtensionMessages(
   isEditDirty?: () => boolean,
   fireAlert?: (eventType: AlertEventType, agentId: number, agentName: string, message: string) => void,
   onAlertSettingsLoaded?: (settings: AlertSettings) => void,
+  onPinnedAgentIdsLoaded?: (ids: number[]) => void,
 ): ExtensionMessageState {
   const [agents, setAgents] = useState<number[]>([])
   const [selectedAgent, setSelectedAgent] = useState<number | null>(null)
@@ -94,6 +95,8 @@ export function useExtensionMessages(
   fireAlertRef.current = fireAlert
   const onAlertSettingsLoadedRef = useRef(onAlertSettingsLoaded)
   onAlertSettingsLoadedRef.current = onAlertSettingsLoaded
+  const onPinnedAgentIdsLoadedRef = useRef(onPinnedAgentIdsLoaded)
+  onPinnedAgentIdsLoadedRef.current = onPinnedAgentIdsLoaded
 
   useEffect(() => {
     // Buffer agents from existingAgents until layout is loaded
@@ -172,17 +175,21 @@ export function useExtensionMessages(
       } else if (msg.type === 'existingAgents') {
         const incoming = msg.agents as number[]
         const meta = (msg.agentMeta || {}) as Record<number, { palette?: number; hueShift?: number; seatId?: string }>
-        const info = (msg.agentInfo || {}) as Record<number, { label?: string | null; source?: string | null; hasActiveTools?: boolean }>
+        const info = (msg.agentInfo || {}) as Record<number, { label?: string | null; source?: string | null; hasActiveTools?: boolean; isError?: boolean }>
         // Buffer agents — they'll be added in layoutLoaded after seats are built
         for (const id of incoming) {
           const m = meta[id]
           const i = info[id]
+          // Skip error agents (e.g. JSONL file not found) — don't create sprites
+          if (i?.isError) continue
           pendingAgents.push({ id, palette: m?.palette, hueShift: m?.hueShift, seatId: m?.seatId, label: i?.label, source: i?.source, hasActiveTools: i?.hasActiveTools })
         }
+        // Only add non-error agents to the visible agent list
+        const validIds = incoming.filter(id => !info[id]?.isError)
         setAgents((prev) => {
           const ids = new Set(prev)
           const merged = [...prev]
-          for (const id of incoming) {
+          for (const id of validIds) {
             if (!ids.has(id)) {
               merged.push(id)
             }
@@ -390,6 +397,10 @@ export function useExtensionMessages(
         // Load alert settings if present
         if (msg.alertSettings) {
           onAlertSettingsLoadedRef.current?.(msg.alertSettings as AlertSettings)
+        }
+        // Load pinned agent IDs if present
+        if (msg.pinnedAgentIds) {
+          onPinnedAgentIdsLoadedRef.current?.(msg.pinnedAgentIds as number[])
         }
       } else if (msg.type === 'furnitureAssetsLoaded') {
         try {

@@ -1,4 +1,4 @@
-import { useState, useCallback, useRef, useMemo } from 'react'
+import { useState, useCallback, useRef, useMemo, useEffect } from 'react'
 import { OfficeState } from './office/engine/officeState.js'
 import { OfficeCanvas } from './office/components/OfficeCanvas.js'
 import { ToolOverlay } from './office/components/ToolOverlay.js'
@@ -129,15 +129,13 @@ function App() {
   const alerts = useAlerts()
   const timeline = useActivityTimeline()
 
-  const { agents, selectedAgent, agentTools, agentStatuses, subagentTools, subagentCharacters, layoutReady, loadedAssets } = useExtensionMessages(getOfficeState, editor.setLastSavedLayout, isEditDirty, alerts.fireAlert, alerts.setAlertSettings)
-
-  const [isDebugMode, setIsDebugMode] = useState(false)
-  const [showMinimap, setShowMinimap] = useState(true)
-  const handleToggleMinimap = useCallback(() => setShowMinimap((prev) => !prev), [])
-  const handleMinimapPanChange = useCallback((x: number, y: number) => {
-    editor.panRef.current = { x, y }
-  }, [editor.panRef])
+  // Pin state — must be declared before useExtensionMessages which needs the callback
   const [pinnedNameIds, setPinnedNameIds] = useState<Set<number>>(new Set())
+  const pinnedLoadedRef = useRef(false)
+  const handleLoadPinnedIds = useCallback((ids: number[]) => {
+    pinnedLoadedRef.current = true
+    setPinnedNameIds(new Set(ids))
+  }, [])
   const handleTogglePinName = useCallback((id: number) => {
     setPinnedNameIds(prev => {
       const next = new Set(prev)
@@ -146,6 +144,35 @@ function App() {
       return next
     })
   }, [])
+
+  const { agents, selectedAgent, agentTools, agentStatuses, subagentTools, subagentCharacters, layoutReady, loadedAssets } = useExtensionMessages(getOfficeState, editor.setLastSavedLayout, isEditDirty, alerts.fireAlert, alerts.setAlertSettings, handleLoadPinnedIds)
+
+  // Auto-pin new agents: when agents list changes, pin any new agent IDs
+  const prevAgentsRef = useRef<number[]>([])
+  useEffect(() => {
+    const prevSet = new Set(prevAgentsRef.current)
+    const newIds = agents.filter(id => !prevSet.has(id))
+    if (newIds.length > 0) {
+      setPinnedNameIds(prev => {
+        const next = new Set(prev)
+        for (const id of newIds) next.add(id)
+        return next
+      })
+    }
+    prevAgentsRef.current = agents
+  }, [agents])
+  // Persist pinned IDs whenever they change (but skip before settings are loaded)
+  useEffect(() => {
+    if (!pinnedLoadedRef.current && pinnedNameIds.size === 0) return
+    vscode.postMessage({ type: 'savePinnedAgents', pinnedIds: [...pinnedNameIds] })
+  }, [pinnedNameIds])
+
+  const [isDebugMode, setIsDebugMode] = useState(false)
+  const [showMinimap, setShowMinimap] = useState(true)
+  const handleToggleMinimap = useCallback(() => setShowMinimap((prev) => !prev), [])
+  const handleMinimapPanChange = useCallback((x: number, y: number) => {
+    editor.panRef.current = { x, y }
+  }, [editor.panRef])
 
   const handleToggleDebugMode = useCallback(() => setIsDebugMode((prev) => !prev), [])
 
@@ -187,11 +214,14 @@ function App() {
   const officeState = getOfficeState()
 
   // Build agent labels from officeState characters for Timeline/Stats
+  // Format: "SOURCE | Name" to match AgentLabels/ToolOverlay display
   const agentLabels = useMemo(() => {
     const labels = new Map<number, string>()
     for (const ch of officeState.characters.values()) {
       if (ch.isSubagent) continue
-      labels.set(ch.id, ch.label || `Agent #${ch.id}`)
+      const name = ch.label || `Agent #${ch.id}`
+      const label = ch.source ? `${ch.source} | ${name}` : name
+      labels.set(ch.id, label)
     }
     return labels
     // eslint-disable-next-line react-hooks/exhaustive-deps

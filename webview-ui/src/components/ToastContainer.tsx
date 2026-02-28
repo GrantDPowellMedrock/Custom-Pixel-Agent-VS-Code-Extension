@@ -5,7 +5,6 @@ import {
   TOAST_WIDTH_PX,
   TOAST_GAP_PX,
   TOAST_MARGIN_RIGHT_PX,
-  TOAST_MARGIN_BOTTOM_PX,
   TOAST_SLIDE_IN_MS,
   TOAST_FADE_OUT_MS,
 } from '../constants.js'
@@ -17,11 +16,11 @@ interface ToastContainerProps {
 
 const containerStyle: React.CSSProperties = {
   position: 'absolute',
-  bottom: TOAST_MARGIN_BOTTOM_PX,
+  top: 12,
   right: TOAST_MARGIN_RIGHT_PX,
   zIndex: 48,
   display: 'flex',
-  flexDirection: 'column-reverse',
+  flexDirection: 'column',
   gap: TOAST_GAP_PX,
   pointerEvents: 'none',
   width: TOAST_WIDTH_PX,

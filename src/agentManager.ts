@@ -438,12 +438,15 @@ export function sendExistingAgents(
 
 	// Include label/source/activity from live agent state so webview can apply them
 	// when characters are created (messages sent separately arrive before characters exist)
-	const agentInfo: Record<number, { label?: string | null; source?: string | null; hasActiveTools?: boolean }> = {};
+	const agentInfo: Record<number, { label?: string | null; source?: string | null; hasActiveTools?: boolean; isError?: boolean }> = {};
 	for (const [id, agent] of agents) {
+		let isError = false;
+		try { fs.statSync(agent.jsonlFile); } catch { isError = true; }
 		agentInfo[id] = {
 			label: agent.label,
 			source: agent.source,
 			hasActiveTools: agent.activeToolStatuses.size > 0 || agent.isWaiting,
+			isError,
 		};
 	}
 

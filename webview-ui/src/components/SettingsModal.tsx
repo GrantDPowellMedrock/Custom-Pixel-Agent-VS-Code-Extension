@@ -9,6 +9,8 @@ interface SettingsModalProps {
   onToggleDebugMode: () => void
   showMinimap: boolean
   onToggleMinimap: () => void
+  // isDebugMode and onToggleDebugMode kept in props for App.tsx compatibility
+  // but Debug View toggle has moved to the Agents popup menu (Debug Console)
 }
 
 const menuItemBase: React.CSSProperties = {
@@ -26,7 +28,7 @@ const menuItemBase: React.CSSProperties = {
   textAlign: 'left',
 }
 
-export function SettingsModal({ isOpen, onClose, isDebugMode, onToggleDebugMode, showMinimap, onToggleMinimap }: SettingsModalProps) {
+export function SettingsModal({ isOpen, onClose, showMinimap, onToggleMinimap }: SettingsModalProps) {
   const [hovered, setHovered] = useState<string | null>(null)
   const [soundLocal, setSoundLocal] = useState(isSoundEnabled)
 
@@ -198,28 +200,6 @@ export function SettingsModal({ isOpen, onClose, isDebugMode, onToggleDebugMode,
           >
             {showMinimap ? 'X' : ''}
           </span>
-        </button>
-        <button
-          onClick={onToggleDebugMode}
-          onMouseEnter={() => setHovered('debug')}
-          onMouseLeave={() => setHovered(null)}
-          style={{
-            ...menuItemBase,
-            background: hovered === 'debug' ? 'rgba(255, 255, 255, 0.08)' : 'transparent',
-          }}
-        >
-          <span>Debug View</span>
-          {isDebugMode && (
-            <span
-              style={{
-                width: 6,
-                height: 6,
-                borderRadius: '50%',
-                background: 'rgba(90, 140, 255, 0.8)',
-                flexShrink: 0,
-              }}
-            />
-          )}
         </button>
       </div>
     </>
