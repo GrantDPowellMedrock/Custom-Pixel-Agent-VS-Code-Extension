@@ -2,7 +2,7 @@
   "name": "pixel-agents",
   "displayName": "Pixel Agents",
   "description": "Pixel art office where your Claude Code agents come to life as animated characters",
-  "version": "2.0.2",
+  "version": "2.1.0",
   "publisher": "pablodelucca",
   "repository": {
     "type": "git",
@@ -27,6 +27,10 @@
       {
         "command": "pixel-agents.exportDefaultLayout",
         "title": "Pixel Agents: Export Layout as Default"
+      },
+      {
+        "command": "pixel-agents.toggleServer",
+        "title": "Pixel Agents: Toggle Localhost Server"
       }
     ],
     "viewsContainers": {

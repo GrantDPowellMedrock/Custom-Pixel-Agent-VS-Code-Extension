@@ -16,6 +16,7 @@ import {
   EMOTE_IDLE_SLEEP_THRESHOLD_SEC,
   EMOTE_TOOL_TYPING_FURY_THRESHOLD_SEC,
   EMOTE_TOOL_READING_THRESHOLD_SEC,
+  CONNECTION_MESSAGE_TRAVEL_MS,
 } from '../../constants.js'
 import type { Character, Seat, FurnitureInstance, TileType as TileTypeVal, OfficeLayout, PlacedFurniture } from '../types.js'
 import { createCharacter, updateCharacter, isReadingTool } from './characters.js'
@@ -47,6 +48,10 @@ export class OfficeState {
   /** Reverse lookup: sub-agent character ID → parent info */
   subagentMeta: Map<number, { parentAgentId: number; parentToolId: string }> = new Map()
   private nextSubagentId = -1
+  /** Accumulated time for connection line dash offset animation */
+  connectionAnimTime = 0
+  /** Active message sprites traveling along connection lines */
+  messageSprites: Array<{ fromId: number; toId: number; progress: number; startTime: number }> = []
 
   constructor(layout?: OfficeLayout) {
     this.layout = layout || createDefaultLayout()
@@ -495,6 +500,18 @@ export class OfficeState {
     return this.subagentIdMap.get(`${parentAgentId}:${parentToolId}`) ?? null
   }
 
+  /** Create a message sprite that travels from sub-agent to parent */
+  triggerMessageTravel(subagentId: number): void {
+    const meta = this.subagentMeta.get(subagentId)
+    if (!meta) return
+    this.messageSprites.push({
+      fromId: subagentId,
+      toId: meta.parentAgentId,
+      progress: 0,
+      startTime: Date.now(),
+    })
+  }
+
   setAgentActive(id: number, active: boolean): void {
     const ch = this.characters.get(id)
     if (ch) {
@@ -653,6 +670,16 @@ export class OfficeState {
   }
 
   update(dt: number): void {
+    // Advance connection animation time
+    this.connectionAnimTime += dt
+
+    // Advance message sprites and remove completed ones
+    const now = Date.now()
+    this.messageSprites = this.messageSprites.filter(sprite => {
+      sprite.progress = Math.min(1, (now - sprite.startTime) / CONNECTION_MESSAGE_TRAVEL_MS)
+      return sprite.progress < 1
+    })
+
     const toDelete: number[] = []
     for (const ch of this.characters.values()) {
       // Handle matrix effect animation

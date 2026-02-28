@@ -1,11 +1,12 @@
 import { useState, useEffect, useRef } from 'react'
-import type { AlertSettings, AlertHistoryEntry, TimelineEvent, AgentStats } from '../office/types.js'
+import type { AlertSettings, AlertHistoryEntry, TimelineEvent, AgentStats, AmbianceSettings } from '../office/types.js'
 import { SettingsModal } from './SettingsModal.js'
 import { ConsoleModal } from './ConsoleModal.js'
 import { AgentManagerModal } from './AgentManagerModal.js'
 import { AlertSettingsModal } from './AlertSettingsModal.js'
 import { TimelineModal } from './TimelineModal.js'
 import { StatsModal } from './StatsModal.js'
+import { ProfileModal } from './ProfileModal.js'
 
 interface BottomToolbarProps {
   isEditMode: boolean
@@ -25,6 +26,9 @@ interface BottomToolbarProps {
   getAgentStats: (id: number) => AgentStats
   getAllStats: () => AgentStats
   agentLabels: Map<number, string>
+  ambianceSettings: AmbianceSettings
+  onAmbianceChange: (settings: AmbianceSettings) => void
+  activeAgentNames: Set<string>
 }
 
 const panelStyle: React.CSSProperties = {
@@ -91,6 +95,9 @@ export function BottomToolbar({
   getAgentStats,
   getAllStats,
   agentLabels,
+  ambianceSettings,
+  onAmbianceChange,
+  activeAgentNames,
 }: BottomToolbarProps) {
   const [hovered, setHovered] = useState<string | null>(null)
   const [isSettingsOpen, setIsSettingsOpen] = useState(false)
@@ -99,6 +106,7 @@ export function BottomToolbar({
   const [isAlertsOpen, setIsAlertsOpen] = useState(false)
   const [isTimelineOpen, setIsTimelineOpen] = useState(false)
   const [isStatsOpen, setIsStatsOpen] = useState(false)
+  const [isProfilesOpen, setIsProfilesOpen] = useState(false)
   const [isAgentsMenuOpen, setIsAgentsMenuOpen] = useState(false)
 
   const agentsMenuRef = useRef<HTMLDivElement>(null)
@@ -235,6 +243,20 @@ export function BottomToolbar({
             </button>
             <button
               onClick={() => {
+                setIsProfilesOpen((v) => !v)
+                setIsAgentsMenuOpen(false)
+              }}
+              onMouseEnter={() => setHovered('menu-profiles')}
+              onMouseLeave={() => setHovered(null)}
+              style={{
+                ...menuItemStyle,
+                background: hovered === 'menu-profiles' ? 'var(--pixel-btn-hover-bg)' : menuItemStyle.background,
+              }}
+            >
+              Agent Profiles
+            </button>
+            <button
+              onClick={() => {
                 setIsConsoleOpen((v) => !v)
                 setIsAgentsMenuOpen(false)
               }}
@@ -290,6 +312,8 @@ export function BottomToolbar({
           onToggleDebugMode={onToggleDebugMode}
           showMinimap={showMinimap}
           onToggleMinimap={onToggleMinimap}
+          ambianceSettings={ambianceSettings}
+          onAmbianceChange={onAmbianceChange}
         />
       </div>
       <button
@@ -336,6 +360,11 @@ export function BottomToolbar({
         onClose={() => setIsConsoleOpen(false)}
         alertHistory={alertHistory}
         onClearAlertHistory={onClearAlertHistory}
+      />
+      <ProfileModal
+        isOpen={isProfilesOpen}
+        onClose={() => setIsProfilesOpen(false)}
+        activeAgentNames={activeAgentNames}
       />
     </div>
   )

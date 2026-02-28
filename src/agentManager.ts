@@ -8,6 +8,8 @@ import { startFileWatching, readNewLines, ensureProjectScan } from './fileWatche
 import { JSONL_POLL_INTERVAL_MS, TERMINAL_NAME_PREFIX, WORKSPACE_KEY_AGENTS, WORKSPACE_KEY_AGENT_SEATS } from './constants.js';
 import { migrateAndLoadLayout } from './layoutPersistence.js';
 import { agentLog } from './logBuffer.js';
+import type { AgentProfile } from './profileManager.js';
+import { matchProfile } from './profileManager.js';
 
 export interface ProjectGroup {
 	dirBasename: string;
@@ -425,6 +427,7 @@ export function sendExistingAgents(
 	agents: Map<number, AgentState>,
 	context: vscode.ExtensionContext,
 	webviewRef: { current: vscode.Webview | undefined },
+	profiles?: AgentProfile[],
 ): void {
 	if (!webviewRef.current) return;
 	const agentIds: number[] = [];
@@ -434,7 +437,7 @@ export function sendExistingAgents(
 	agentIds.sort((a, b) => a - b);
 
 	// Include persisted palette/seatId from separate key
-	const agentMeta = context.workspaceState.get<Record<string, { palette?: number; seatId?: string }>>(WORKSPACE_KEY_AGENT_SEATS, {});
+	const agentMeta = context.workspaceState.get<Record<string, { palette?: number; hueShift?: number; seatId?: string }>>(WORKSPACE_KEY_AGENT_SEATS, {});
 
 	// Include label/source/activity from live agent state so webview can apply them
 	// when characters are created (messages sent separately arrive before characters exist)
@@ -448,6 +451,19 @@ export function sendExistingAgents(
 			hasActiveTools: agent.activeToolStatuses.size > 0 || agent.isWaiting,
 			isError,
 		};
+
+		// Apply profile preferences if agent has a label and matching profile
+		if (profiles && agent.label) {
+			const profile = matchProfile(profiles, agent.label);
+			if (profile) {
+				const meta = agentMeta[id] || {};
+				// Only apply profile preferences if no workspace-specific override exists
+				if (meta.palette === undefined) meta.palette = profile.preferredPalette;
+				if (meta.hueShift === undefined) meta.hueShift = profile.preferredHueShift;
+				if (meta.seatId === undefined && profile.preferredSeatId) meta.seatId = profile.preferredSeatId;
+				(agentMeta as Record<number, typeof meta>)[id] = meta;
+			}
+		}
 	}
 
 	console.log(`[Pixel Agents] sendExistingAgents: agents=${JSON.stringify(agentIds)}, meta=${JSON.stringify(agentMeta)}`);

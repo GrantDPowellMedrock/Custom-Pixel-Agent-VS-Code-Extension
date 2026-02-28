@@ -39,8 +39,15 @@ import {
   DELETE_BUTTON_BG,
   ROTATE_BUTTON_BG,
   EMOTE_VERTICAL_OFFSET_PX,
+  CONNECTION_LINE_DASH,
+  CONNECTION_LINE_GAP,
+  CONNECTION_LINE_OPACITY,
+  CONNECTION_LINE_WIDTH,
+  CONNECTION_DASH_SPEED,
+  CONNECTION_MESSAGE_SIZE,
 } from '../../constants.js'
 import { EMOTE_SPRITE_FRAMES } from '../sprites/emoteSprites.js'
+import { CHARACTER_PALETTES } from '../sprites/spriteData.js'
 
 // ── Render functions ────────────────────────────────────────────
 
@@ -514,6 +521,82 @@ export function renderEmotes(
 
     ctx.drawImage(cached, emoteX, emoteY)
   }
+}
+
+// ── Inter-agent connection lines ────────────────────────────────
+
+export function renderConnections(
+  ctx: CanvasRenderingContext2D,
+  subagentMeta: Map<number, { parentAgentId: number; parentToolId: string }>,
+  characters: Map<number, Character>,
+  messageSprites: Array<{ fromId: number; toId: number; progress: number }>,
+  connectionAnimTime: number,
+  offsetX: number,
+  offsetY: number,
+  zoom: number,
+): void {
+  ctx.save()
+
+  // Draw dashed lines between parent and sub-agent
+  const dashOffset = connectionAnimTime * CONNECTION_DASH_SPEED * zoom
+  for (const [subId, meta] of subagentMeta) {
+    const subCh = characters.get(subId)
+    const parentCh = characters.get(meta.parentAgentId)
+    if (!subCh || !parentCh) continue
+    if (subCh.matrixEffect === 'despawn' || parentCh.matrixEffect === 'despawn') continue
+
+    // Use parent's palette color for the line
+    const palette = CHARACTER_PALETTES[parentCh.palette % CHARACTER_PALETTES.length]
+    const lineColor = palette.shirt
+
+    const sittingOffSub = subCh.state === CharacterState.TYPE ? CHARACTER_SITTING_OFFSET_PX : 0
+    const sittingOffPar = parentCh.state === CharacterState.TYPE ? CHARACTER_SITTING_OFFSET_PX : 0
+
+    const x1 = offsetX + parentCh.x * zoom
+    const y1 = offsetY + (parentCh.y + sittingOffPar - 12) * zoom
+    const x2 = offsetX + subCh.x * zoom
+    const y2 = offsetY + (subCh.y + sittingOffSub - 12) * zoom
+
+    ctx.strokeStyle = lineColor
+    ctx.globalAlpha = CONNECTION_LINE_OPACITY
+    ctx.lineWidth = CONNECTION_LINE_WIDTH * zoom
+    ctx.setLineDash([CONNECTION_LINE_DASH * zoom, CONNECTION_LINE_GAP * zoom])
+    ctx.lineDashOffset = -dashOffset
+    ctx.beginPath()
+    ctx.moveTo(x1, y1)
+    ctx.lineTo(x2, y2)
+    ctx.stroke()
+  }
+
+  // Draw message sprites traveling along connections
+  ctx.setLineDash([])
+  ctx.globalAlpha = 1.0
+  for (const sprite of messageSprites) {
+    const fromCh = characters.get(sprite.fromId)
+    const toCh = characters.get(sprite.toId)
+    if (!fromCh || !toCh) continue
+
+    const sittingOffFrom = fromCh.state === CharacterState.TYPE ? CHARACTER_SITTING_OFFSET_PX : 0
+    const sittingOffTo = toCh.state === CharacterState.TYPE ? CHARACTER_SITTING_OFFSET_PX : 0
+
+    const x1 = offsetX + fromCh.x * zoom
+    const y1 = offsetY + (fromCh.y + sittingOffFrom - 12) * zoom
+    const x2 = offsetX + toCh.x * zoom
+    const y2 = offsetY + (toCh.y + sittingOffTo - 12) * zoom
+
+    const t = sprite.progress
+    const mx = x1 + (x2 - x1) * t
+    const my = y1 + (y2 - y1) * t
+
+    // Draw colored dot
+    const palette = CHARACTER_PALETTES[(toCh.palette) % CHARACTER_PALETTES.length]
+    ctx.fillStyle = palette.shirt
+    ctx.beginPath()
+    ctx.arc(mx, my, CONNECTION_MESSAGE_SIZE * zoom, 0, Math.PI * 2)
+    ctx.fill()
+  }
+
+  ctx.restore()
 }
 
 export interface ButtonBounds {

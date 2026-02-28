@@ -17,8 +17,10 @@ import { DebugView } from './components/DebugView.js'
 import { AgentLabels } from './components/AgentLabels.js'
 import { Minimap } from './components/Minimap.js'
 import { ToastContainer } from './components/ToastContainer.js'
+import { RoomTabs } from './components/RoomTabs.js'
 import { useAlerts } from './hooks/useAlerts.js'
 import { useActivityTimeline } from './hooks/useActivityTimeline.js'
+import type { AmbianceSettings } from './office/types.js'
 
 // Game state lives outside React — updated imperatively by message handlers
 const officeStateRef = { current: null as OfficeState | null }
@@ -145,7 +147,17 @@ function App() {
     })
   }, [])
 
-  const { agents, selectedAgent, agentTools, agentStatuses, subagentTools, subagentCharacters, layoutReady, loadedAssets } = useExtensionMessages(getOfficeState, editor.setLastSavedLayout, isEditDirty, alerts.fireAlert, alerts.setAlertSettings, handleLoadPinnedIds)
+  // Ambiance state
+  const [ambianceSettings, setAmbianceSettings] = useState<AmbianceSettings>({ dayNightEnabled: false, weatherType: 'none' })
+  const handleLoadAmbianceSettings = useCallback((settings: AmbianceSettings) => {
+    setAmbianceSettings(settings)
+  }, [])
+  const handleAmbianceChange = useCallback((settings: AmbianceSettings) => {
+    setAmbianceSettings(settings)
+    vscode.postMessage({ type: 'saveAmbianceSettings', settings })
+  }, [])
+
+  const { agents, selectedAgent, agentTools, agentStatuses, subagentTools, subagentCharacters, layoutReady, loadedAssets, labelTick, roomState } = useExtensionMessages(getOfficeState, editor.setLastSavedLayout, isEditDirty, alerts.fireAlert, alerts.setAlertSettings, handleLoadPinnedIds, handleLoadAmbianceSettings)
 
   // Auto-pin new agents: when agents list changes, pin any new agent IDs
   const prevAgentsRef = useRef<number[]>([])
@@ -203,6 +215,19 @@ function App() {
     vscode.postMessage({ type: 'refreshAgents' })
   }, [])
 
+  const handleSwitchRoom = useCallback((roomId: string) => {
+    vscode.postMessage({ type: 'switchRoom', roomId })
+  }, [])
+  const handleCreateRoom = useCallback(() => {
+    vscode.postMessage({ type: 'createRoom', name: 'New Room' })
+  }, [])
+  const handleDeleteRoom = useCallback((roomId: string) => {
+    vscode.postMessage({ type: 'deleteRoom', roomId })
+  }, [])
+  const handleRenameRoom = useCallback((roomId: string, name: string) => {
+    vscode.postMessage({ type: 'renameRoom', roomId, name })
+  }, [])
+
   const handleClick = useCallback((agentId: number) => {
     // If clicked agent is a sub-agent, focus the parent's terminal instead
     const os = getOfficeState()
@@ -225,7 +250,18 @@ function App() {
     }
     return labels
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [agents, timeline.tick])
+  }, [agents, timeline.tick, labelTick])
+
+  // Build set of active agent names (lowercase) for ProfileModal highlighting
+  const activeAgentNames = useMemo(() => {
+    const names = new Set<string>()
+    for (const ch of officeState.characters.values()) {
+      if (ch.isSubagent) continue
+      if (ch.label) names.add(ch.label.toLowerCase())
+    }
+    return names
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [agents, timeline.tick, labelTick])
 
   // Force dependency on editorTickForKeyboard to propagate keyboard-triggered re-renders
   void editorTickForKeyboard
@@ -275,9 +311,21 @@ function App() {
         zoom={editor.zoom}
         onZoomChange={editor.handleZoomChange}
         panRef={editor.panRef}
+        ambianceSettings={ambianceSettings}
       />
 
       <ZoomControls zoom={editor.zoom} onZoomChange={editor.handleZoomChange} />
+
+      {roomState.rooms.length > 0 && (
+        <RoomTabs
+          rooms={roomState.rooms}
+          activeRoomId={roomState.activeRoomId}
+          onSwitchRoom={handleSwitchRoom}
+          onCreateRoom={handleCreateRoom}
+          onDeleteRoom={handleDeleteRoom}
+          onRenameRoom={handleRenameRoom}
+        />
+      )}
 
       {/* Vignette overlay */}
       <div
@@ -308,6 +356,9 @@ function App() {
         getAgentStats={timeline.getAgentStats}
         getAllStats={timeline.getAllStats}
         agentLabels={agentLabels}
+        ambianceSettings={ambianceSettings}
+        onAmbianceChange={handleAmbianceChange}
+        activeAgentNames={activeAgentNames}
       />
 
       <ToastContainer toasts={alerts.toasts} onDismiss={alerts.dismissToast} />

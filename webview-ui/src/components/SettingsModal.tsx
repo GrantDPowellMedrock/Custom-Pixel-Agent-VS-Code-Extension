@@ -1,6 +1,7 @@
 import { useState } from 'react'
 import { vscode } from '../vscodeApi.js'
 import { isSoundEnabled, setSoundEnabled } from '../notificationSound.js'
+import type { AmbianceSettings, WeatherType } from '../office/types.js'
 
 interface SettingsModalProps {
   isOpen: boolean
@@ -9,8 +10,16 @@ interface SettingsModalProps {
   onToggleDebugMode: () => void
   showMinimap: boolean
   onToggleMinimap: () => void
-  // isDebugMode and onToggleDebugMode kept in props for App.tsx compatibility
-  // but Debug View toggle has moved to the Agents popup menu (Debug Console)
+  ambianceSettings: AmbianceSettings
+  onAmbianceChange: (settings: AmbianceSettings) => void
+}
+
+const WEATHER_CYCLE: WeatherType[] = ['none', 'rain', 'snow', 'sunshine']
+const WEATHER_LABELS: Record<WeatherType, string> = {
+  none: 'None',
+  rain: 'Rain',
+  snow: 'Snow',
+  sunshine: 'Sunshine',
 }
 
 const menuItemBase: React.CSSProperties = {
@@ -28,7 +37,7 @@ const menuItemBase: React.CSSProperties = {
   textAlign: 'left',
 }
 
-export function SettingsModal({ isOpen, onClose, showMinimap, onToggleMinimap }: SettingsModalProps) {
+export function SettingsModal({ isOpen, onClose, showMinimap, onToggleMinimap, ambianceSettings, onAmbianceChange }: SettingsModalProps) {
   const [hovered, setHovered] = useState<string | null>(null)
   const [soundLocal, setSoundLocal] = useState(isSoundEnabled)
 
@@ -200,6 +209,66 @@ export function SettingsModal({ isOpen, onClose, showMinimap, onToggleMinimap }:
           >
             {showMinimap ? 'X' : ''}
           </span>
+        </button>
+        <button
+          onClick={() => onAmbianceChange({ ...ambianceSettings, dayNightEnabled: !ambianceSettings.dayNightEnabled })}
+          onMouseEnter={() => setHovered('daynight')}
+          onMouseLeave={() => setHovered(null)}
+          style={{
+            ...menuItemBase,
+            background: hovered === 'daynight' ? 'rgba(255, 255, 255, 0.08)' : 'transparent',
+          }}
+        >
+          <span>Day/Night Cycle</span>
+          <span
+            style={{
+              width: 14,
+              height: 14,
+              border: '2px solid rgba(255, 255, 255, 0.5)',
+              borderRadius: 0,
+              background: ambianceSettings.dayNightEnabled ? 'rgba(90, 140, 255, 0.8)' : 'transparent',
+              flexShrink: 0,
+              display: 'flex',
+              alignItems: 'center',
+              justifyContent: 'center',
+              fontSize: '12px',
+              lineHeight: 1,
+              color: '#fff',
+            }}
+          >
+            {ambianceSettings.dayNightEnabled ? 'X' : ''}
+          </span>
+        </button>
+        <button
+          onClick={() => {
+            const currentIdx = WEATHER_CYCLE.indexOf(ambianceSettings.weatherType)
+            const nextIdx = (currentIdx + 1) % WEATHER_CYCLE.length
+            onAmbianceChange({ ...ambianceSettings, weatherType: WEATHER_CYCLE[nextIdx] })
+          }}
+          onMouseEnter={() => setHovered('weather')}
+          onMouseLeave={() => setHovered(null)}
+          style={{
+            ...menuItemBase,
+            background: hovered === 'weather' ? 'rgba(255, 255, 255, 0.08)' : 'transparent',
+          }}
+        >
+          <span>Weather</span>
+          <span style={{ color: 'rgba(255, 255, 255, 0.5)', fontSize: '20px' }}>
+            {WEATHER_LABELS[ambianceSettings.weatherType]}
+          </span>
+        </button>
+        <button
+          onClick={() => {
+            vscode.postMessage({ type: 'toggleServer' })
+          }}
+          onMouseEnter={() => setHovered('server')}
+          onMouseLeave={() => setHovered(null)}
+          style={{
+            ...menuItemBase,
+            background: hovered === 'server' ? 'rgba(255, 255, 255, 0.08)' : 'transparent',
+          }}
+        >
+          Toggle Localhost Server
         </button>
       </div>
     </>

@@ -311,6 +311,14 @@ export interface OfficeLayout {
   tileColors?: Array<FloorColor | null>
 }
 
+// ── Ambiance Types ────────────────────────────────────────
+export type WeatherType = 'none' | 'rain' | 'snow' | 'sunshine'
+
+export interface AmbianceSettings {
+  dayNightEnabled: boolean
+  weatherType: WeatherType
+}
+
 // ── Timeline & Statistics Types ────────────────────────────
 
 export const TimelineEventType = {

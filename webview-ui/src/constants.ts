@@ -191,6 +191,21 @@ export const MINIMAP_BOTTOM_PX = 50
 export const MINIMAP_RIGHT_PX = 10
 export const MINIMAP_PULSE_INTERVAL_MS = 500
 
+// ── Office Ambiance ────────────────────────────────────────
+export const RAIN_PARTICLE_COUNT = 60
+export const SNOW_PARTICLE_COUNT = 40
+export const RAIN_SPEED = 200
+export const SNOW_SPEED = 30
+
+// ── Inter-Agent Connections ─────────────────────────────────
+export const CONNECTION_LINE_DASH = 4
+export const CONNECTION_LINE_GAP = 4
+export const CONNECTION_LINE_OPACITY = 0.35
+export const CONNECTION_LINE_WIDTH = 1
+export const CONNECTION_DASH_SPEED = 30  // px/s for marching ants
+export const CONNECTION_MESSAGE_TRAVEL_MS = 500
+export const CONNECTION_MESSAGE_SIZE = 3  // sprite pixels
+
 // ── Emotes ─────────────────────────────────────────────────
 export const EMOTE_FRAME_DURATION_SEC = 0.2
 export const EMOTE_VERTICAL_OFFSET_PX = 14

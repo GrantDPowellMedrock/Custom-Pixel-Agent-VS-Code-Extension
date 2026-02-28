@@ -3,7 +3,10 @@ import type { OfficeState } from '../engine/officeState.js'
 import type { EditorState } from '../editor/editorState.js'
 import type { EditorRenderState, SelectionRenderState, DeleteButtonBounds, RotateButtonBounds } from '../engine/renderer.js'
 import { startGameLoop } from '../engine/gameLoop.js'
-import { renderFrame } from '../engine/renderer.js'
+import { renderFrame, renderConnections } from '../engine/renderer.js'
+import type { AmbianceSettings } from '../types.js'
+import type { Particle } from '../engine/ambiance.js'
+import { getDayNightTint, createParticles, updateParticles, renderDayNight, renderWeather } from '../engine/ambiance.js'
 import { TILE_SIZE, EditTool } from '../types.js'
 import { CAMERA_FOLLOW_LERP, CAMERA_FOLLOW_SNAP_THRESHOLD, ZOOM_MIN, ZOOM_MAX, ZOOM_SCROLL_THRESHOLD, PAN_MARGIN_FRACTION } from '../../constants.js'
 import { getCatalogEntry, isRotatable } from '../layout/furnitureCatalog.js'
@@ -26,9 +29,10 @@ interface OfficeCanvasProps {
   zoom: number
   onZoomChange: (zoom: number) => void
   panRef: React.MutableRefObject<{ x: number; y: number }>
+  ambianceSettings?: AmbianceSettings
 }
 
-export function OfficeCanvas({ officeState, onClick, isEditMode, editorState, onEditorTileAction, onEditorEraseAction, onEditorSelectionChange, onDeleteSelected, onRotateSelected, onDragMove, editorTick: _editorTick, zoom, onZoomChange, panRef }: OfficeCanvasProps) {
+export function OfficeCanvas({ officeState, onClick, isEditMode, editorState, onEditorTileAction, onEditorEraseAction, onEditorSelectionChange, onDeleteSelected, onRotateSelected, onDragMove, editorTick: _editorTick, zoom, onZoomChange, panRef, ambianceSettings }: OfficeCanvasProps) {
   const canvasRef = useRef<HTMLCanvasElement>(null)
   const containerRef = useRef<HTMLDivElement>(null)
   const offsetRef = useRef({ x: 0, y: 0 })
@@ -42,6 +46,9 @@ export function OfficeCanvas({ officeState, onClick, isEditMode, editorState, on
   const isEraseDraggingRef = useRef(false)
   // Zoom scroll accumulator for trackpad pinch sensitivity
   const zoomAccumulatorRef = useRef(0)
+  // Ambiance particle state
+  const particlesRef = useRef<Particle[]>([])
+  const lastWeatherTypeRef = useRef<string>('none')
 
   // Clamp pan so the map edge can't go past a margin inside the viewport
   const clampPan = useCallback((px: number, py: number): { x: number; y: number } => {
@@ -88,6 +95,15 @@ export function OfficeCanvas({ officeState, onClick, isEditMode, editorState, on
     const stop = startGameLoop(canvas, {
       update: (dt) => {
         officeState.update(dt)
+        // Update ambiance particles
+        const weatherType = ambianceSettings?.weatherType ?? 'none'
+        if (weatherType !== lastWeatherTypeRef.current) {
+          lastWeatherTypeRef.current = weatherType
+          particlesRef.current = createParticles(weatherType, canvas.width, canvas.height)
+        }
+        if (particlesRef.current.length > 0) {
+          updateParticles(particlesRef.current, dt, canvas.width, canvas.height, weatherType)
+        }
       },
       render: (ctx) => {
         // Canvas dimensions are in device pixels
@@ -219,6 +235,32 @@ export function OfficeCanvas({ officeState, onClick, isEditMode, editorState, on
           officeState.getLayout().cols,
           officeState.getLayout().rows,
         )
+        // Render inter-agent connection lines (after scene, before UI overlays)
+        if (officeState.subagentMeta.size > 0 || officeState.messageSprites.length > 0) {
+          renderConnections(
+            ctx,
+            officeState.subagentMeta,
+            officeState.characters,
+            officeState.messageSprites,
+            officeState.connectionAnimTime,
+            offsetX,
+            offsetY,
+            zoom,
+          )
+        }
+
+        // Render ambiance effects (day/night overlay + weather)
+        if (ambianceSettings) {
+          if (ambianceSettings.dayNightEnabled) {
+            const hour = new Date().getHours() + new Date().getMinutes() / 60
+            const tint = getDayNightTint(hour)
+            renderDayNight(ctx, w, h, tint)
+          }
+          if (ambianceSettings.weatherType !== 'none') {
+            renderWeather(ctx, particlesRef.current, ambianceSettings.weatherType, w, h)
+          }
+        }
+
         offsetRef.current = { x: offsetX, y: offsetY }
 
         // Store delete/rotate button bounds for hit-testing
@@ -231,7 +273,7 @@ export function OfficeCanvas({ officeState, onClick, isEditMode, editorState, on
       stop()
       observer.disconnect()
     }
-  }, [officeState, resizeCanvas, isEditMode, editorState, _editorTick, zoom, panRef])
+  }, [officeState, resizeCanvas, isEditMode, editorState, _editorTick, zoom, panRef, ambianceSettings])
 
   // Convert CSS mouse coords to world (sprite pixel) coords
   const screenToWorld = useCallback(

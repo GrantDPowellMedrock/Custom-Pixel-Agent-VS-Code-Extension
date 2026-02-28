@@ -17,9 +17,14 @@ import {
 } from './agentManager.js';
 import { ensureProjectScan, manualRefreshAgents } from './fileWatcher.js';
 import { loadFurnitureAssets, sendAssetsToWebview, loadFloorTiles, sendFloorTilesToWebview, loadWallTiles, sendWallTilesToWebview, loadCharacterSprites, sendCharacterSpritesToWebview, loadDefaultLayout } from './assetLoader.js';
-import { WORKSPACE_KEY_AGENT_SEATS, GLOBAL_KEY_SOUND_ENABLED, GLOBAL_KEY_ALERT_SETTINGS, GLOBAL_KEY_PINNED_AGENTS } from './constants.js';
+import { WORKSPACE_KEY_AGENT_SEATS, GLOBAL_KEY_SOUND_ENABLED, GLOBAL_KEY_ALERT_SETTINGS, GLOBAL_KEY_PINNED_AGENTS, GLOBAL_KEY_AMBIANCE_SETTINGS, DEFAULT_SERVER_PORT } from './constants.js';
+import { PixelAgentServer } from './httpServer.js';
+import { loadProfiles, saveProfiles, matchProfile, createProfile, updateProfileStats, deleteProfile } from './profileManager.js';
+import type { AgentProfile } from './profileManager.js';
 import { writeLayoutToFile, readLayoutFromFile, watchLayoutFile } from './layoutPersistence.js';
 import type { LayoutWatcher } from './layoutPersistence.js';
+import { loadRoomSystem, saveRoomSystem, createRoom as createRoomFn, deleteRoom as deleteRoomFn, renameRoom as renameRoomFn, getRoom, setAgentRoom } from './roomManager.js';
+import type { RoomSystem } from './roomManager.js';
 import { agentLog, getLogs } from './logBuffer.js';
 
 export class PixelAgentsViewProvider implements vscode.WebviewViewProvider {
@@ -52,6 +57,16 @@ export class PixelAgentsViewProvider implements vscode.WebviewViewProvider {
 	// Ref object so closures always access the latest webview (survives webview recreation)
 	webviewRef: { current: vscode.Webview | undefined } = { current: undefined };
 
+	// Localhost HTTP server for multi-device viewing
+	server: PixelAgentServer | null = null;
+	serverStatusBar: vscode.StatusBarItem | null = null;
+
+	// Persistent agent profiles
+	profiles: AgentProfile[] = [];
+
+	// Multi-room system
+	roomSystem: RoomSystem | null = null;
+
 	constructor(private readonly context: vscode.ExtensionContext) {}
 
 	private get extensionUri(): vscode.Uri {
@@ -68,7 +83,20 @@ export class PixelAgentsViewProvider implements vscode.WebviewViewProvider {
 
 	resolveWebviewView(webviewView: vscode.WebviewView) {
 		this.webviewView = webviewView;
-		this.webviewRef.current = webviewView.webview;
+		// Wrap the webview in a proxy that also broadcasts to the HTTP server
+		const realWebview = webviewView.webview;
+		const serverRef = () => this.server;
+		this.webviewRef.current = new Proxy(realWebview, {
+			get(target, prop, receiver) {
+				if (prop === 'postMessage') {
+					return (msg: unknown) => {
+						target.postMessage(msg);
+						serverRef()?.broadcast(msg as object);
+					};
+				}
+				return Reflect.get(target, prop, receiver);
+			},
+		}) as vscode.Webview;
 		webviewView.webview.options = { enableScripts: true };
 		webviewView.webview.html = getWebviewContent(webviewView.webview, this.extensionUri);
 
@@ -98,12 +126,72 @@ export class PixelAgentsViewProvider implements vscode.WebviewViewProvider {
 			} else if (message.type === 'saveLayout') {
 				this.layoutWatcher?.markOwnWrite();
 				writeLayoutToFile(message.layout as Record<string, unknown>);
+				// Also save to active room in room system
+				if (this.roomSystem) {
+					const activeRoom = getRoom(this.roomSystem, this.roomSystem.activeRoomId);
+					if (activeRoom) {
+						activeRoom.layout = message.layout as Record<string, unknown>;
+						saveRoomSystem(this.roomSystem);
+					}
+				}
 			} else if (message.type === 'setSoundEnabled') {
 				this.context.globalState.update(GLOBAL_KEY_SOUND_ENABLED, message.enabled);
 			} else if (message.type === 'saveAlertSettings') {
 				this.context.globalState.update(GLOBAL_KEY_ALERT_SETTINGS, message.settings);
 			} else if (message.type === 'savePinnedAgents') {
 				this.context.globalState.update(GLOBAL_KEY_PINNED_AGENTS, message.pinnedIds);
+			} else if (message.type === 'saveAmbianceSettings') {
+				this.context.globalState.update(GLOBAL_KEY_AMBIANCE_SETTINGS, message.settings);
+			} else if (message.type === 'toggleServer') {
+				this.toggleServer();
+			} else if (message.type === 'requestProfiles') {
+				this.profiles = loadProfiles();
+				this.webview?.postMessage({ type: 'profilesLoaded', profiles: this.profiles });
+			} else if (message.type === 'deleteProfile') {
+				this.profiles = deleteProfile(this.profiles, message.profileId);
+				saveProfiles(this.profiles);
+				this.webview?.postMessage({ type: 'profilesLoaded', profiles: this.profiles });
+			} else if (message.type === 'switchRoom') {
+				if (!this.roomSystem) return;
+				this.roomSystem.activeRoomId = message.roomId;
+				saveRoomSystem(this.roomSystem);
+				const room = getRoom(this.roomSystem, message.roomId);
+				if (room) {
+					this.layoutWatcher?.markOwnWrite();
+					writeLayoutToFile(room.layout);
+					this.webview?.postMessage({ type: 'layoutLoaded', layout: room.layout });
+				}
+			} else if (message.type === 'createRoom') {
+				if (!this.roomSystem) return;
+				createRoomFn(this.roomSystem, message.name || 'New Room');
+				saveRoomSystem(this.roomSystem);
+				this.sendRoomList();
+			} else if (message.type === 'deleteRoom') {
+				if (!this.roomSystem) return;
+				const wasActive = this.roomSystem.activeRoomId === message.roomId;
+				if (deleteRoomFn(this.roomSystem, message.roomId)) {
+					saveRoomSystem(this.roomSystem);
+					this.sendRoomList();
+					// If the deleted room was active, send the new active room's layout
+					if (wasActive) {
+						const newActive = getRoom(this.roomSystem, this.roomSystem.activeRoomId);
+						if (newActive) {
+							this.layoutWatcher?.markOwnWrite();
+							writeLayoutToFile(newActive.layout);
+							this.webview?.postMessage({ type: 'layoutLoaded', layout: newActive.layout });
+						}
+					}
+				}
+			} else if (message.type === 'renameRoom') {
+				if (!this.roomSystem) return;
+				renameRoomFn(this.roomSystem, message.roomId, message.name);
+				saveRoomSystem(this.roomSystem);
+				this.sendRoomList();
+			} else if (message.type === 'setAgentRoom') {
+				if (!this.roomSystem) return;
+				setAgentRoom(this.roomSystem, message.agentId, message.roomId);
+				saveRoomSystem(this.roomSystem);
+				this.sendRoomList();
 			} else if (message.type === 'webviewReady') {
 				restoreAgents(
 					this.context,
@@ -117,7 +205,8 @@ export class PixelAgentsViewProvider implements vscode.WebviewViewProvider {
 				const soundEnabled = this.context.globalState.get<boolean>(GLOBAL_KEY_SOUND_ENABLED, true);
 				const alertSettings = this.context.globalState.get(GLOBAL_KEY_ALERT_SETTINGS);
 				const pinnedAgentIds = this.context.globalState.get<number[]>(GLOBAL_KEY_PINNED_AGENTS);
-				this.webview?.postMessage({ type: 'settingsLoaded', soundEnabled, alertSettings: alertSettings ?? null, pinnedAgentIds: pinnedAgentIds ?? null });
+				const ambianceSettings = this.context.globalState.get(GLOBAL_KEY_AMBIANCE_SETTINGS);
+				this.webview?.postMessage({ type: 'settingsLoaded', soundEnabled, alertSettings: alertSettings ?? null, pinnedAgentIds: pinnedAgentIds ?? null, ambianceSettings: ambianceSettings ?? null });
 
 				// Ensure project scan runs even with no restored agents (to adopt external terminals)
 				const projectDir = getProjectDirPath();
@@ -230,7 +319,14 @@ export class PixelAgentsViewProvider implements vscode.WebviewViewProvider {
 						}
 					})();
 				}
-				sendExistingAgents(this.agents, this.context, this.webviewRef);
+				// Load profiles for profile matching
+			this.profiles = loadProfiles();
+
+			// Load room system and send to webview
+			this.roomSystem = loadRoomSystem(this.defaultLayout);
+			this.sendRoomList();
+
+			sendExistingAgents(this.agents, this.context, this.webviewRef, this.profiles);
 			} else if (message.type === 'requestConsoleData') {
 				this.sendConsoleData();
 			} else if (message.type === 'refreshAgents') {
@@ -247,6 +343,19 @@ export class PixelAgentsViewProvider implements vscode.WebviewViewProvider {
 					agent.label = message.label;
 					agent.isUserRenamed = true;
 					this.webview?.postMessage({ type: 'agentLabel', id: message.id, label: message.label });
+					// Profile matching on rename: update or create profile
+					const profile = matchProfile(this.profiles, message.label);
+					if (profile) {
+						profile.lifetimeStats.lastSeen = Date.now();
+						saveProfiles(this.profiles);
+					} else {
+						// Create new profile
+						const seatMeta = this.context.workspaceState.get<Record<string, { palette?: number; hueShift?: number; seatId?: string }>>(WORKSPACE_KEY_AGENT_SEATS, {});
+						const meta = seatMeta[message.id];
+						const newProfile = createProfile(message.label, meta?.palette ?? 0, meta?.hueShift ?? 0, meta?.seatId ?? null);
+						this.profiles.push(newProfile);
+						saveProfiles(this.profiles);
+					}
 					this.persistAgents();
 					console.log(`[Pixel Agents] Renamed agent ${message.id} → "${message.label}"`);
 				agentLog('info', `Agent #${message.id} renamed → "${message.label}"`);
@@ -256,6 +365,7 @@ export class PixelAgentsViewProvider implements vscode.WebviewViewProvider {
 				if (agent) {
 					console.log(`[Pixel Agents] Removing agent ${message.id} from console`);
 				agentLog('remove', `Agent #${message.id} removed from console — ${agent.label || 'unnamed'}`);
+					this.updateAgentProfile(agent);
 					// Remove from knownJsonlFiles so it can be re-detected if it becomes active again
 					this.knownJsonlFiles.delete(agent.jsonlFile);
 					removeAgent(
@@ -344,6 +454,7 @@ export class PixelAgentsViewProvider implements vscode.WebviewViewProvider {
 					if (this.activeAgentId.current === id) {
 						this.activeAgentId.current = null;
 					}
+					this.updateAgentProfile(agent);
 					removeAgent(
 						id, this.agents,
 						this.fileWatchers, this.pollingTimers, this.waitingTimers, this.permissionTimers,
@@ -353,6 +464,67 @@ export class PixelAgentsViewProvider implements vscode.WebviewViewProvider {
 				}
 			}
 		});
+	}
+
+	/** Send message to both webview and HTTP server SSE clients */
+	broadcastMessage(msg: object): void {
+		this.webview?.postMessage(msg);
+		this.server?.broadcast(msg);
+	}
+
+	/** Broadcast to HTTP server only (webview gets it from webviewRef) */
+	broadcastToServer(msg: object): void {
+		this.server?.broadcast(msg);
+	}
+
+	/** Send current room list to webview */
+	private sendRoomList(): void {
+		if (!this.roomSystem) return;
+		this.webview?.postMessage({
+			type: 'roomSystemLoaded',
+			rooms: this.roomSystem.rooms.map(r => ({ id: r.id, name: r.name })),
+			activeRoomId: this.roomSystem.activeRoomId,
+			agentRoomAssignments: this.roomSystem.agentRoomAssignments,
+		});
+	}
+
+	/** Toggle the localhost HTTP server */
+	toggleServer(): void {
+		if (this.server?.getUrl()) {
+			this.server.stop();
+			this.server = null;
+			this.serverStatusBar?.dispose();
+			this.serverStatusBar = null;
+			vscode.window.showInformationMessage('Pixel Agents: Localhost server stopped.');
+		} else {
+			const distPath = path.join(this.extensionUri.fsPath, 'dist');
+			this.server = new PixelAgentServer();
+			const url = this.server.start(DEFAULT_SERVER_PORT, distPath);
+			vscode.window.showInformationMessage(`Pixel Agents: Server started at ${url}`);
+			// Status bar
+			this.serverStatusBar = vscode.window.createStatusBarItem(vscode.StatusBarAlignment.Right, 100);
+			this.serverStatusBar.text = `$(globe) ${url}`;
+			this.serverStatusBar.tooltip = 'Pixel Agents Server — click to copy URL';
+			this.serverStatusBar.command = 'pixel-agents.toggleServer';
+			this.serverStatusBar.show();
+		}
+	}
+
+	/** Update profile stats when an agent is removed */
+	private updateAgentProfile(agent: AgentState): void {
+		if (!agent.label) return;
+		const profile = matchProfile(this.profiles, agent.label);
+		if (!profile) return;
+		const sessionTime = Date.now() - agent.createdAt;
+		const seatMeta = this.context.workspaceState.get<Record<string, { palette?: number; hueShift?: number; seatId?: string }>>(WORKSPACE_KEY_AGENT_SEATS, {});
+		const meta = seatMeta[agent.id];
+		updateProfileStats(profile, {
+			activeTime: sessionTime,
+			palette: meta?.palette,
+			hueShift: meta?.hueShift,
+			seatId: meta?.seatId,
+		});
+		saveProfiles(this.profiles);
 	}
 
 	/** Export current saved layout to webview-ui/public/assets/default-layout.json (dev utility) */
@@ -497,6 +669,10 @@ export class PixelAgentsViewProvider implements vscode.WebviewViewProvider {
 	}
 
 	dispose() {
+		this.server?.stop();
+		this.server = null;
+		this.serverStatusBar?.dispose();
+		this.serverStatusBar = null;
 		this.layoutWatcher?.dispose();
 		this.layoutWatcher = null;
 		for (const id of [...this.agents.keys()]) {

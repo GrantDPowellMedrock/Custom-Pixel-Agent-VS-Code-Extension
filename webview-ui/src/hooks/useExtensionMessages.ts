@@ -1,6 +1,6 @@
 import { useState, useEffect, useRef } from 'react'
 import type { OfficeState } from '../office/engine/officeState.js'
-import type { OfficeLayout, ToolActivity, AlertEventType, AlertSettings } from '../office/types.js'
+import type { OfficeLayout, ToolActivity, AlertEventType, AlertSettings, AmbianceSettings } from '../office/types.js'
 import { AlertEventType as AET } from '../office/types.js'
 import { extractToolName } from '../office/toolUtils.js'
 import { migrateLayoutColors } from '../office/layout/layoutSerializer.js'
@@ -45,6 +45,17 @@ export interface FurnitureAsset {
   backgroundTiles?: number
 }
 
+export interface RoomInfo {
+  id: string
+  name: string
+}
+
+export interface RoomState {
+  rooms: RoomInfo[]
+  activeRoomId: string
+  agentRoomAssignments: Record<number, string>
+}
+
 export interface ExtensionMessageState {
   agents: number[]
   selectedAgent: number | null
@@ -54,6 +65,8 @@ export interface ExtensionMessageState {
   subagentCharacters: SubagentCharacter[]
   layoutReady: boolean
   loadedAssets?: { catalog: FurnitureAsset[]; sprites: Record<string, string[][]> }
+  labelTick: number
+  roomState: RoomState
 }
 
 function saveAgentSeats(os: OfficeState): void {
@@ -77,6 +90,7 @@ export function useExtensionMessages(
   fireAlert?: (eventType: AlertEventType, agentId: number, agentName: string, message: string) => void,
   onAlertSettingsLoaded?: (settings: AlertSettings) => void,
   onPinnedAgentIdsLoaded?: (ids: number[]) => void,
+  onAmbianceSettingsLoaded?: (settings: AmbianceSettings) => void,
 ): ExtensionMessageState {
   const [agents, setAgents] = useState<number[]>([])
   const [selectedAgent, setSelectedAgent] = useState<number | null>(null)
@@ -86,6 +100,8 @@ export function useExtensionMessages(
   const [subagentCharacters, setSubagentCharacters] = useState<SubagentCharacter[]>([])
   const [layoutReady, setLayoutReady] = useState(false)
   const [loadedAssets, setLoadedAssets] = useState<{ catalog: FurnitureAsset[]; sprites: Record<string, string[][]> } | undefined>()
+  const [labelTick, setLabelTick] = useState(0)
+  const [roomState, setRoomState] = useState<RoomState>({ rooms: [], activeRoomId: '', agentRoomAssignments: {} })
 
   // Track whether initial layout has been loaded (ref to avoid re-render)
   const layoutReadyRef = useRef(false)
@@ -97,6 +113,8 @@ export function useExtensionMessages(
   onAlertSettingsLoadedRef.current = onAlertSettingsLoaded
   const onPinnedAgentIdsLoadedRef = useRef(onPinnedAgentIdsLoaded)
   onPinnedAgentIdsLoadedRef.current = onPinnedAgentIdsLoaded
+  const onAmbianceSettingsLoadedRef = useRef(onAmbianceSettingsLoaded)
+  onAmbianceSettingsLoadedRef.current = onAmbianceSettingsLoaded
 
   useEffect(() => {
     // Buffer agents from existingAgents until layout is loaded
@@ -256,10 +274,12 @@ export function useExtensionMessages(
         const id = msg.id as number
         const label = msg.label as string
         os.setAgentLabel(id, label)
+        setLabelTick(t => t + 1)
       } else if (msg.type === 'agentSource') {
         const id = msg.id as number
         const source = msg.source as string
         os.setAgentSource(id, source)
+        setLabelTick(t => t + 1)
       } else if (msg.type === 'agentStatus') {
         const id = msg.id as number
         const status = msg.status as string
@@ -374,6 +394,11 @@ export function useExtensionMessages(
           }
           return { ...prev, [id]: next }
         })
+        // Trigger message travel animation before removing sub-agent
+        const subId = os.getSubagentId(id, parentToolId)
+        if (subId !== null) {
+          os.triggerMessageTravel(subId)
+        }
         // Remove sub-agent character
         os.removeSubagent(id, parentToolId)
         setSubagentCharacters((prev) => prev.filter((s) => !(s.parentAgentId === id && s.parentToolId === parentToolId)))
@@ -402,6 +427,16 @@ export function useExtensionMessages(
         if (msg.pinnedAgentIds) {
           onPinnedAgentIdsLoadedRef.current?.(msg.pinnedAgentIds as number[])
         }
+        // Load ambiance settings if present
+        if (msg.ambianceSettings) {
+          onAmbianceSettingsLoadedRef.current?.(msg.ambianceSettings as AmbianceSettings)
+        }
+      } else if (msg.type === 'roomSystemLoaded') {
+        setRoomState({
+          rooms: msg.rooms as RoomInfo[],
+          activeRoomId: msg.activeRoomId as string,
+          agentRoomAssignments: (msg.agentRoomAssignments || {}) as Record<number, string>,
+        })
       } else if (msg.type === 'furnitureAssetsLoaded') {
         try {
           const catalog = msg.catalog as FurnitureAsset[]
@@ -420,5 +455,5 @@ export function useExtensionMessages(
     return () => window.removeEventListener('message', handler)
   }, [getOfficeState])
 
-  return { agents, selectedAgent, agentTools, agentStatuses, subagentTools, subagentCharacters, layoutReady, loadedAssets }
+  return { agents, selectedAgent, agentTools, agentStatuses, subagentTools, subagentCharacters, layoutReady, loadedAssets, labelTick, roomState }
 }
