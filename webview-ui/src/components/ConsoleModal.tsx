@@ -1,5 +1,7 @@
 import { useState, useEffect } from 'react'
 import { vscode } from '../vscodeApi.js'
+import type { AlertHistoryEntry } from '../office/types.js'
+import { AlertEventType, ALERT_EVENT_LABELS, ALERT_EVENT_COLORS } from '../office/types.js'
 
 export interface AgentConsoleEntry {
   id: number
@@ -42,6 +44,8 @@ export interface ConsoleData {
 interface ConsoleModalProps {
   isOpen: boolean
   onClose: () => void
+  alertHistory: AlertHistoryEntry[]
+  onClearAlertHistory: () => void
 }
 
 function sourceColor(source: string | null): string {
@@ -87,10 +91,11 @@ const rowStyle: React.CSSProperties = {
   fontFamily: 'monospace',
 }
 
-export function ConsoleModal({ isOpen, onClose }: ConsoleModalProps) {
+export function ConsoleModal({ isOpen, onClose, alertHistory, onClearAlertHistory }: ConsoleModalProps) {
   const [data, setData] = useState<ConsoleData | null>(null)
   const [hovered, setHovered] = useState<string | null>(null)
   const [logsOpen, setLogsOpen] = useState(false)
+  const [alertHistoryOpen, setAlertHistoryOpen] = useState(false)
   const [collapsedGroups, setCollapsedGroups] = useState<Set<string>>(new Set())
 
   useEffect(() => {
@@ -333,6 +338,79 @@ export function ConsoleModal({ isOpen, onClose }: ConsoleModalProps) {
                       </span>
                       <span style={{ color: logColor(entry.level) }}>
                         {entry.message}
+                      </span>
+                    </div>
+                  ))
+                )}
+              </div>
+            )}
+
+            {/* Alert History section */}
+            <div
+              onClick={() => setAlertHistoryOpen(!alertHistoryOpen)}
+              style={{
+                ...rowStyle,
+                borderTop: '1px solid var(--pixel-border)',
+                borderBottom: alertHistoryOpen ? '1px solid var(--pixel-border)' : '1px solid rgba(255,255,255,0.06)',
+                cursor: 'pointer',
+                display: 'flex',
+                alignItems: 'center',
+                gap: 6,
+                color: 'rgba(255,255,255,0.8)',
+                userSelect: 'none',
+              }}
+            >
+              <span style={{ display: 'inline-block', transform: alertHistoryOpen ? 'rotate(90deg)' : 'rotate(0deg)', transition: 'none', fontSize: '12px' }}>
+                {'\u25B6'}
+              </span>
+              <span>Alert History ({alertHistory.length})</span>
+              {alertHistory.length > 0 && (
+                <button
+                  onClick={(e) => { e.stopPropagation(); onClearAlertHistory() }}
+                  onMouseEnter={() => setHovered('clearAlerts')}
+                  onMouseLeave={() => setHovered(null)}
+                  style={{
+                    marginLeft: 'auto',
+                    background: hovered === 'clearAlerts' ? 'rgba(255,255,255,0.08)' : 'transparent',
+                    border: 'none',
+                    borderRadius: 0,
+                    color: 'rgba(255,255,255,0.5)',
+                    fontSize: '14px',
+                    cursor: 'pointer',
+                    padding: '0 4px',
+                  }}
+                >
+                  Clear
+                </button>
+              )}
+            </div>
+            {alertHistoryOpen && (
+              <div style={{ maxHeight: 200, overflowY: 'auto' }}>
+                {alertHistory.length === 0 ? (
+                  <div style={{ ...rowStyle, color: '#666', textAlign: 'center', fontSize: '14px' }}>
+                    No alert history.
+                  </div>
+                ) : (
+                  [...alertHistory].reverse().map((entry) => (
+                    <div key={entry.id} style={{
+                      padding: '2px 10px',
+                      fontSize: '14px',
+                      fontFamily: 'monospace',
+                      borderBottom: '1px solid rgba(255,255,255,0.03)',
+                      display: 'flex',
+                      gap: 8,
+                    }}>
+                      <span style={{ color: '#555', flexShrink: 0 }}>
+                        {relativeTime(entry.timestamp, Date.now())}
+                      </span>
+                      <span style={{
+                        color: ALERT_EVENT_COLORS[entry.eventType as AlertEventType] || '#888',
+                        flexShrink: 0,
+                      }}>
+                        [{ALERT_EVENT_LABELS[entry.eventType as AlertEventType] || entry.eventType}]
+                      </span>
+                      <span style={{ color: '#999' }}>
+                        {entry.agentName}: {entry.message}
                       </span>
                     </div>
                   ))

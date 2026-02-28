@@ -81,6 +81,8 @@ export function createCharacter(
     label: null,
     source: null,
     idleSince: null,
+    emote: null,
+    toolActiveTimer: 0,
   }
 }
 

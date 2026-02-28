@@ -38,7 +38,9 @@ import {
   SELECTION_HIGHLIGHT_COLOR,
   DELETE_BUTTON_BG,
   ROTATE_BUTTON_BG,
+  EMOTE_VERTICAL_OFFSET_PX,
 } from '../../constants.js'
+import { EMOTE_SPRITE_FRAMES } from '../sprites/emoteSprites.js'
 
 // ── Render functions ────────────────────────────────────────────
 
@@ -482,6 +484,38 @@ export function renderBubbles(
   }
 }
 
+// ── Emote sprites ──────────────────────────────────────────────
+
+export function renderEmotes(
+  ctx: CanvasRenderingContext2D,
+  characters: Character[],
+  offsetX: number,
+  offsetY: number,
+  zoom: number,
+): void {
+  for (const ch of characters) {
+    if (!ch.emote) continue
+
+    const frames = EMOTE_SPRITE_FRAMES[ch.emote.type]
+    if (!frames || frames.length === 0) continue
+
+    const frameIndex = ch.emote.frame % frames.length
+    const sprite = frames[frameIndex]
+    const cached = getCachedSprite(sprite, zoom)
+
+    // Position: above bubble (or above character if no bubble)
+    const sittingOff = ch.state === CharacterState.TYPE ? BUBBLE_SITTING_OFFSET_PX : 0
+    const emoteX = Math.round(offsetX + ch.x * zoom - cached.width / 2)
+    let emoteY = Math.round(offsetY + (ch.y + sittingOff - BUBBLE_VERTICAL_OFFSET_PX) * zoom - cached.height - 1 * zoom)
+    // If bubble is active, offset emote above the bubble
+    if (ch.bubbleType) {
+      emoteY -= Math.round(EMOTE_VERTICAL_OFFSET_PX * zoom)
+    }
+
+    ctx.drawImage(cached, emoteX, emoteY)
+  }
+}
+
 export interface ButtonBounds {
   /** Center X in device pixels */
   cx: number
@@ -578,6 +612,7 @@ export function renderFrame(
 
   // Speech bubbles (always on top of characters)
   renderBubbles(ctx, characters, offsetX, offsetY, zoom)
+  renderEmotes(ctx, characters, offsetX, offsetY, zoom)
 
   // Editor overlays
   if (editor) {

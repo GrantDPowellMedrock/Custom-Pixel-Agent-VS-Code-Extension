@@ -1,7 +1,11 @@
 import { useState } from 'react'
+import type { AlertSettings, AlertHistoryEntry, TimelineEvent, AgentStats } from '../office/types.js'
 import { SettingsModal } from './SettingsModal.js'
 import { ConsoleModal } from './ConsoleModal.js'
 import { AgentManagerModal } from './AgentManagerModal.js'
+import { AlertSettingsModal } from './AlertSettingsModal.js'
+import { TimelineModal } from './TimelineModal.js'
+import { StatsModal } from './StatsModal.js'
 
 interface BottomToolbarProps {
   isEditMode: boolean
@@ -10,6 +14,16 @@ interface BottomToolbarProps {
   onRefresh: () => void
   isDebugMode: boolean
   onToggleDebugMode: () => void
+  showMinimap: boolean
+  onToggleMinimap: () => void
+  alertSettings: AlertSettings
+  onAlertSettingsChange: (settings: AlertSettings) => void
+  alertHistory: AlertHistoryEntry[]
+  onClearAlertHistory: () => void
+  timelineEvents: Map<number, TimelineEvent[]>
+  timelineTick: number
+  getAgentStats: (id: number) => AgentStats
+  getAllStats: () => AgentStats
 }
 
 const panelStyle: React.CSSProperties = {
@@ -51,11 +65,24 @@ export function BottomToolbar({
   onRefresh,
   isDebugMode,
   onToggleDebugMode,
+  showMinimap,
+  onToggleMinimap,
+  alertSettings,
+  onAlertSettingsChange,
+  alertHistory,
+  onClearAlertHistory,
+  timelineEvents,
+  timelineTick,
+  getAgentStats,
+  getAllStats,
 }: BottomToolbarProps) {
   const [hovered, setHovered] = useState<string | null>(null)
   const [isSettingsOpen, setIsSettingsOpen] = useState(false)
   const [isConsoleOpen, setIsConsoleOpen] = useState(false)
   const [isAgentsOpen, setIsAgentsOpen] = useState(false)
+  const [isAlertsOpen, setIsAlertsOpen] = useState(false)
+  const [isTimelineOpen, setIsTimelineOpen] = useState(false)
+  const [isStatsOpen, setIsStatsOpen] = useState(false)
 
   return (
     <div style={panelStyle}>
@@ -125,6 +152,74 @@ export function BottomToolbar({
         onClose={() => setIsAgentsOpen(false)}
       />
       <button
+        onClick={() => setIsAlertsOpen((v) => !v)}
+        onMouseEnter={() => setHovered('alerts')}
+        onMouseLeave={() => setHovered(null)}
+        style={
+          isAlertsOpen
+            ? { ...btnActive }
+            : {
+                ...btnBase,
+                background: hovered === 'alerts' ? 'var(--pixel-btn-hover-bg)' : btnBase.background,
+              }
+        }
+        title="Alert settings — configure notifications per event"
+      >
+        Alerts
+      </button>
+      <AlertSettingsModal
+        isOpen={isAlertsOpen}
+        onClose={() => setIsAlertsOpen(false)}
+        settings={alertSettings}
+        onSettingsChange={onAlertSettingsChange}
+      />
+      <button
+        onClick={() => setIsTimelineOpen((v) => !v)}
+        onMouseEnter={() => setHovered('timeline')}
+        onMouseLeave={() => setHovered(null)}
+        style={
+          isTimelineOpen
+            ? { ...btnActive }
+            : {
+                ...btnBase,
+                background: hovered === 'timeline' ? 'var(--pixel-btn-hover-bg)' : btnBase.background,
+              }
+        }
+        title="Activity timeline — visualize agent activity over time"
+      >
+        Timeline
+      </button>
+      <TimelineModal
+        isOpen={isTimelineOpen}
+        onClose={() => setIsTimelineOpen(false)}
+        events={timelineEvents}
+        tick={timelineTick}
+      />
+      <button
+        onClick={() => setIsStatsOpen((v) => !v)}
+        onMouseEnter={() => setHovered('stats')}
+        onMouseLeave={() => setHovered(null)}
+        style={
+          isStatsOpen
+            ? { ...btnActive }
+            : {
+                ...btnBase,
+                background: hovered === 'stats' ? 'var(--pixel-btn-hover-bg)' : btnBase.background,
+              }
+        }
+        title="Agent statistics — tool usage, active/idle time, turn counts"
+      >
+        Stats
+      </button>
+      <StatsModal
+        isOpen={isStatsOpen}
+        onClose={() => setIsStatsOpen(false)}
+        events={timelineEvents}
+        getAgentStats={getAgentStats}
+        getAllStats={getAllStats}
+        tick={timelineTick}
+      />
+      <button
         onClick={() => setIsConsoleOpen((v) => !v)}
         onMouseEnter={() => setHovered('console')}
         onMouseLeave={() => setHovered(null)}
@@ -143,6 +238,8 @@ export function BottomToolbar({
       <ConsoleModal
         isOpen={isConsoleOpen}
         onClose={() => setIsConsoleOpen(false)}
+        alertHistory={alertHistory}
+        onClearAlertHistory={onClearAlertHistory}
       />
       <div style={{ position: 'relative' }}>
         <button
@@ -166,6 +263,8 @@ export function BottomToolbar({
           onClose={() => setIsSettingsOpen(false)}
           isDebugMode={isDebugMode}
           onToggleDebugMode={onToggleDebugMode}
+          showMinimap={showMinimap}
+          onToggleMinimap={onToggleMinimap}
         />
       </div>
     </div>

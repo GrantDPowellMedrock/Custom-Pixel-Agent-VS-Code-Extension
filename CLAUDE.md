@@ -212,6 +212,31 @@ All backend functions that post messages to the webview receive a `webviewRef: {
 - Source pills (VS/T/WSL), status badges, headless indicator
 - Dimmed rows for hidden agents
 
+### Project-Aware Agent Grouping (v1.2.0)
+
+Agents from different project directories are organized into named groups. `buildProjectGroups()` in `agentManager.ts` uses segment-based path matching to classify scanned `~/.claude/projects/` directories as either workspace root or sub-projects:
+
+- `extractSegments()` strips encoding prefixes (`-mnt-c-`, `c--`, `C--`) and splits on `-`
+- Segment count compared against workspace path segments to determine root vs child
+- Alternate encodings of the same project merge into one group (same label → deduped)
+- Returns `ProjectGroup[]` with `{ dirBasename, label, isWorkspaceRoot, fullPath }`
+
+**JSONL dedup by basename**: `fileWatcher.ts` compares `path.basename()` (UUID filenames) instead of full paths at 5 locations (`createHeadlessAgent`, `scanForNewJsonlFiles`, `ensureProjectScan`, `manualRefreshAgents` tracking check + dedup map) to prevent duplicate agents from different path encodings.
+
+**Console Modal**: `ConsoleModal.tsx` renders agents grouped under collapsible project headers. Uses `data.projectGroups` from backend (includes all scanned directories, even empty ones). Workspace root group listed first, then alphabetical.
+
+**Agent Manager Modal**: `AgentManagerModal.tsx` groups agents under project headers with tri-state group checkboxes (`HTMLInputElement.indeterminate` for mixed visibility). Clicking group header toggles collapse; clicking checkbox toggles all agents in group. Empty groups shown dimmed with disabled checkboxes.
+
+**Backend enrichment**: `sendConsoleData()` in `PixelAgentsViewProvider.ts` calls `buildProjectGroups()`, adds `projectGroup` (label) and `isWorkspaceRoot` to each agent entry, and sends `projectGroups` array in the `consoleData` message.
+
+### Hover-to-Show Names with Pin (v1.2.1)
+
+Agent names are hidden by default and only appear on hover/select:
+
+- **ToolOverlay** (`ToolOverlay.tsx`): Shows a two-row overlay above hovered/selected characters — name row (source tag | name | pushpin button) above activity status row. Pin button toggles persistent name display. Name row has `borderBottom: 'none'` to visually connect with status row.
+- **AgentLabels** (`AgentLabels.tsx`): Renders pinned agent names at 60% opacity. Hidden when ToolOverlay is visible for that agent (selected or hovered). Shows source tag, name, and live status text (tool name, idle timer, waiting state).
+- **Pin state**: `pinnedNameIds` (`Set<number>`) managed in `App.tsx`, passed to both components. Pushpin emoji button in ToolOverlay toggles pin state.
+
 ### isUserRenamed Flag
 Added to `AgentState` and `PersistedAgent`. When true, `manualRefreshAgents` skips overwriting the label. Set to true by the rename handler. Persisted across sessions.
 

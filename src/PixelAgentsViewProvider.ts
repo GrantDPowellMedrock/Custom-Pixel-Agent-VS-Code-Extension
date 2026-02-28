@@ -17,7 +17,7 @@ import {
 } from './agentManager.js';
 import { ensureProjectScan, manualRefreshAgents } from './fileWatcher.js';
 import { loadFurnitureAssets, sendAssetsToWebview, loadFloorTiles, sendFloorTilesToWebview, loadWallTiles, sendWallTilesToWebview, loadCharacterSprites, sendCharacterSpritesToWebview, loadDefaultLayout } from './assetLoader.js';
-import { WORKSPACE_KEY_AGENT_SEATS, GLOBAL_KEY_SOUND_ENABLED } from './constants.js';
+import { WORKSPACE_KEY_AGENT_SEATS, GLOBAL_KEY_SOUND_ENABLED, GLOBAL_KEY_ALERT_SETTINGS } from './constants.js';
 import { writeLayoutToFile, readLayoutFromFile, watchLayoutFile } from './layoutPersistence.js';
 import type { LayoutWatcher } from './layoutPersistence.js';
 import { agentLog, getLogs } from './logBuffer.js';
@@ -100,6 +100,8 @@ export class PixelAgentsViewProvider implements vscode.WebviewViewProvider {
 				writeLayoutToFile(message.layout as Record<string, unknown>);
 			} else if (message.type === 'setSoundEnabled') {
 				this.context.globalState.update(GLOBAL_KEY_SOUND_ENABLED, message.enabled);
+			} else if (message.type === 'saveAlertSettings') {
+				this.context.globalState.update(GLOBAL_KEY_ALERT_SETTINGS, message.settings);
 			} else if (message.type === 'webviewReady') {
 				restoreAgents(
 					this.context,
@@ -111,7 +113,8 @@ export class PixelAgentsViewProvider implements vscode.WebviewViewProvider {
 				);
 				// Send persisted settings to webview
 				const soundEnabled = this.context.globalState.get<boolean>(GLOBAL_KEY_SOUND_ENABLED, true);
-				this.webview?.postMessage({ type: 'settingsLoaded', soundEnabled });
+				const alertSettings = this.context.globalState.get(GLOBAL_KEY_ALERT_SETTINGS);
+				this.webview?.postMessage({ type: 'settingsLoaded', soundEnabled, alertSettings: alertSettings ?? null });
 
 				// Ensure project scan runs even with no restored agents (to adopt external terminals)
 				const projectDir = getProjectDirPath();

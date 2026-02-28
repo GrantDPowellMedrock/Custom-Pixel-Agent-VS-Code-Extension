@@ -34,6 +34,7 @@ export const LOG_BUFFER_MAX_ENTRIES = 200;
 
 // ── Settings Persistence ────────────────────────────────────
 export const GLOBAL_KEY_SOUND_ENABLED = 'pixel-agents.soundEnabled';
+export const GLOBAL_KEY_ALERT_SETTINGS = 'pixel-agents.alertSettings';
 
 // ── VS Code Identifiers ─────────────────────────────────────
 export const VIEW_ID = 'pixel-agents.panelView';

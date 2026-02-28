@@ -12,9 +12,13 @@ import {
   CHARACTER_SITTING_OFFSET_PX,
   CHARACTER_HIT_HALF_WIDTH,
   CHARACTER_HIT_HEIGHT,
+  EMOTE_FRAME_DURATION_SEC,
+  EMOTE_IDLE_SLEEP_THRESHOLD_SEC,
+  EMOTE_TOOL_TYPING_FURY_THRESHOLD_SEC,
+  EMOTE_TOOL_READING_THRESHOLD_SEC,
 } from '../../constants.js'
 import type { Character, Seat, FurnitureInstance, TileType as TileTypeVal, OfficeLayout, PlacedFurniture } from '../types.js'
-import { createCharacter, updateCharacter } from './characters.js'
+import { createCharacter, updateCharacter, isReadingTool } from './characters.js'
 import { matrixEffectSeeds } from './matrixEffect.js'
 import { isWalkable, getWalkableTiles, findPath } from '../layout/tileMap.js'
 import {
@@ -586,7 +590,28 @@ export class OfficeState {
   setAgentTool(id: number, tool: string | null): void {
     const ch = this.characters.get(id)
     if (ch) {
+      // If tool changed, reset tool active timer and clear tool-based emotes
+      if (ch.currentTool !== tool) {
+        ch.toolActiveTimer = 0
+        if (ch.emote && (ch.emote.type === 'typingFury' || ch.emote.type === 'reading')) {
+          ch.emote = null
+        }
+      }
       ch.currentTool = tool
+    }
+  }
+
+  showEmote(id: number, type: string, duration: number): void {
+    const ch = this.characters.get(id)
+    if (ch) {
+      ch.emote = { type: type as import('../types.js').EmoteType, timer: duration, frame: 0, frameTimer: 0 }
+    }
+  }
+
+  clearEmote(id: number): void {
+    const ch = this.characters.get(id)
+    if (ch) {
+      ch.emote = null
     }
   }
 
@@ -658,6 +683,51 @@ export class OfficeState {
         if (ch.bubbleTimer <= 0) {
           ch.bubbleType = null
           ch.bubbleTimer = 0
+        }
+      }
+
+      // Tick emote timer and frame animation
+      if (ch.emote) {
+        ch.emote.frameTimer += dt
+        if (ch.emote.frameTimer >= EMOTE_FRAME_DURATION_SEC) {
+          ch.emote.frameTimer -= EMOTE_FRAME_DURATION_SEC
+          ch.emote.frame += 1
+        }
+        // Auto-dismiss timed emotes (timer > 0 means timed)
+        if (ch.emote.timer > 0) {
+          ch.emote.timer -= dt
+          if (ch.emote.timer <= 0) {
+            ch.emote = null
+          }
+        }
+      }
+
+      // Tool active timer
+      if (ch.currentTool && ch.isActive) {
+        ch.toolActiveTimer += dt
+      } else {
+        ch.toolActiveTimer = 0
+      }
+
+      // Idle emote triggers
+      if (!ch.isActive && ch.idleSince !== null && ch.state === CharacterState.TYPE) {
+        const idleDuration = (Date.now() - ch.idleSince) / 1000
+        if (idleDuration >= EMOTE_IDLE_SLEEP_THRESHOLD_SEC && (!ch.emote || ch.emote.type !== 'sleep')) {
+          ch.emote = { type: 'sleep', timer: 0, frame: 0, frameTimer: 0 }
+        }
+      } else if (ch.isActive && ch.emote?.type === 'sleep') {
+        ch.emote = null
+      }
+
+      // Tool-based emote triggers
+      if (ch.isActive && ch.currentTool && ch.toolActiveTimer >= EMOTE_TOOL_TYPING_FURY_THRESHOLD_SEC) {
+        if (!isReadingTool(ch.currentTool) && (!ch.emote || ch.emote.type !== 'typingFury')) {
+          ch.emote = { type: 'typingFury', timer: 0, frame: 0, frameTimer: 0 }
+        }
+      }
+      if (ch.isActive && ch.currentTool && ch.toolActiveTimer >= EMOTE_TOOL_READING_THRESHOLD_SEC) {
+        if (isReadingTool(ch.currentTool) && (!ch.emote || ch.emote.type !== 'reading')) {
+          ch.emote = { type: 'reading', timer: 0, frame: 0, frameTimer: 0 }
         }
       }
     }

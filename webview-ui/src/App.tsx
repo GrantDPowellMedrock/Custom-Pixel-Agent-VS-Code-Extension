@@ -15,6 +15,10 @@ import { ZoomControls } from './components/ZoomControls.js'
 import { BottomToolbar } from './components/BottomToolbar.js'
 import { DebugView } from './components/DebugView.js'
 import { AgentLabels } from './components/AgentLabels.js'
+import { Minimap } from './components/Minimap.js'
+import { ToastContainer } from './components/ToastContainer.js'
+import { useAlerts } from './hooks/useAlerts.js'
+import { useActivityTimeline } from './hooks/useActivityTimeline.js'
 
 // Game state lives outside React — updated imperatively by message handlers
 const officeStateRef = { current: null as OfficeState | null }
@@ -122,9 +126,17 @@ function App() {
 
   const isEditDirty = useCallback(() => editor.isEditMode && editor.isDirty, [editor.isEditMode, editor.isDirty])
 
-  const { agents, selectedAgent, agentTools, agentStatuses, subagentTools, subagentCharacters, layoutReady, loadedAssets } = useExtensionMessages(getOfficeState, editor.setLastSavedLayout, isEditDirty)
+  const alerts = useAlerts()
+  const timeline = useActivityTimeline()
+
+  const { agents, selectedAgent, agentTools, agentStatuses, subagentTools, subagentCharacters, layoutReady, loadedAssets } = useExtensionMessages(getOfficeState, editor.setLastSavedLayout, isEditDirty, alerts.fireAlert, alerts.setAlertSettings)
 
   const [isDebugMode, setIsDebugMode] = useState(false)
+  const [showMinimap, setShowMinimap] = useState(true)
+  const handleToggleMinimap = useCallback(() => setShowMinimap((prev) => !prev), [])
+  const handleMinimapPanChange = useCallback((x: number, y: number) => {
+    editor.panRef.current = { x, y }
+  }, [editor.panRef])
   const [pinnedNameIds, setPinnedNameIds] = useState<Set<number>>(new Set())
   const handleTogglePinName = useCallback((id: number) => {
     setPinnedNameIds(prev => {
@@ -244,7 +256,19 @@ function App() {
         onRefresh={handleRefresh}
         isDebugMode={isDebugMode}
         onToggleDebugMode={handleToggleDebugMode}
+        showMinimap={showMinimap}
+        onToggleMinimap={handleToggleMinimap}
+        alertSettings={alerts.alertSettings}
+        onAlertSettingsChange={alerts.setAlertSettings}
+        alertHistory={alerts.alertHistory}
+        onClearAlertHistory={alerts.clearHistory}
+        timelineEvents={timeline.events}
+        timelineTick={timeline.tick}
+        getAgentStats={timeline.getAgentStats}
+        getAllStats={timeline.getAllStats}
       />
+
+      <ToastContainer toasts={alerts.toasts} onDismiss={alerts.dismissToast} />
 
       {editor.isEditMode && editor.isDirty && (
         <EditActionBar editor={editor} editorState={editorState} />
@@ -322,6 +346,16 @@ function App() {
         onCloseAgent={handleCloseAgent}
         pinnedNameIds={pinnedNameIds}
         onTogglePinName={handleTogglePinName}
+      />
+
+      <Minimap
+        officeState={officeState}
+        zoom={editor.zoom}
+        panRef={editor.panRef}
+        containerRef={containerRef}
+        onPanChange={handleMinimapPanChange}
+        visible={showMinimap}
+        onClose={handleToggleMinimap}
       />
 
       {isDebugMode && (

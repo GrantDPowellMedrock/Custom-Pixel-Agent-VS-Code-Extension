@@ -1,6 +1,7 @@
 import { useState, useEffect, useRef } from 'react'
 import type { OfficeState } from '../office/engine/officeState.js'
-import type { OfficeLayout, ToolActivity } from '../office/types.js'
+import type { OfficeLayout, ToolActivity, AlertEventType, AlertSettings } from '../office/types.js'
+import { AlertEventType as AET } from '../office/types.js'
 import { extractToolName } from '../office/toolUtils.js'
 import { migrateLayoutColors } from '../office/layout/layoutSerializer.js'
 import { buildDynamicCatalog } from '../office/layout/furnitureCatalog.js'
@@ -9,6 +10,15 @@ import { setWallSprites } from '../office/wallTiles.js'
 import { setCharacterTemplates } from '../office/sprites/spriteData.js'
 import { vscode } from '../vscodeApi.js'
 import { playDoneSound, setSoundEnabled } from '../notificationSound.js'
+import { EmoteType } from '../office/types.js'
+import {
+  EMOTE_CELEBRATION_DURATION_SEC,
+  EMOTE_CONFUSION_DURATION_SEC,
+  EMOTE_LIGHTBULB_DURATION_SEC,
+  EMOTE_WAVE_DURATION_SEC,
+  EMOTE_HIGH_FIVE_DURATION_SEC,
+  MATRIX_EFFECT_DURATION_SEC,
+} from '../constants.js'
 
 export interface SubagentCharacter {
   id: number
@@ -55,10 +65,17 @@ function saveAgentSeats(os: OfficeState): void {
   vscode.postMessage({ type: 'saveAgentSeats', seats })
 }
 
+function getAgentName(os: OfficeState, id: number): string {
+  const ch = os.characters.get(id)
+  return ch?.label || `Agent #${id}`
+}
+
 export function useExtensionMessages(
   getOfficeState: () => OfficeState,
   onLayoutLoaded?: (layout: OfficeLayout) => void,
   isEditDirty?: () => boolean,
+  fireAlert?: (eventType: AlertEventType, agentId: number, agentName: string, message: string) => void,
+  onAlertSettingsLoaded?: (settings: AlertSettings) => void,
 ): ExtensionMessageState {
   const [agents, setAgents] = useState<number[]>([])
   const [selectedAgent, setSelectedAgent] = useState<number | null>(null)
@@ -71,6 +88,12 @@ export function useExtensionMessages(
 
   // Track whether initial layout has been loaded (ref to avoid re-render)
   const layoutReadyRef = useRef(false)
+
+  // Refs for alert callbacks so the effect closure always has the latest
+  const fireAlertRef = useRef(fireAlert)
+  fireAlertRef.current = fireAlert
+  const onAlertSettingsLoadedRef = useRef(onAlertSettingsLoaded)
+  onAlertSettingsLoadedRef.current = onAlertSettingsLoaded
 
   useEffect(() => {
     // Buffer agents from existingAgents until layout is loaded
@@ -115,8 +138,12 @@ export function useExtensionMessages(
         setSelectedAgent(id)
         os.addAgent(id)
         saveAgentSeats(os)
+        // Show wave emote after spawn matrix effect completes
+        setTimeout(() => os.showEmote(id, EmoteType.WAVE, EMOTE_WAVE_DURATION_SEC), MATRIX_EFFECT_DURATION_SEC * 1000)
+        fireAlertRef.current?.(AET.AGENT_CREATED, id, getAgentName(os, id), 'Agent joined the office')
       } else if (msg.type === 'agentClosed') {
         const id = msg.id as number
+        const name = getAgentName(os, id)
         setAgents((prev) => prev.filter((a) => a !== id))
         setSelectedAgent((prev) => (prev === id ? null : prev))
         setAgentTools((prev) => {
@@ -141,6 +168,7 @@ export function useExtensionMessages(
         os.removeAllSubagents(id)
         setSubagentCharacters((prev) => prev.filter((s) => s.parentAgentId !== id))
         os.removeAgent(id)
+        fireAlertRef.current?.(AET.AGENT_REMOVED, id, name, 'Agent left the office')
       } else if (msg.type === 'existingAgents') {
         const incoming = msg.agents as number[]
         const meta = (msg.agentMeta || {}) as Record<number, { palette?: number; hueShift?: number; seatId?: string }>
@@ -182,6 +210,7 @@ export function useExtensionMessages(
             if (prev.some((s) => s.id === subId)) return prev
             return [...prev, { id: subId, parentAgentId: id, parentToolId: toolId, label }]
           })
+          fireAlertRef.current?.(AET.SUBAGENT_SPAWNED, id, getAgentName(os, id), `Sub-agent spawned: ${label}`)
         }
       } else if (msg.type === 'agentToolDone') {
         const id = msg.id as number
@@ -239,7 +268,15 @@ export function useExtensionMessages(
         os.setAgentActive(id, status === 'active')
         if (status === 'waiting') {
           os.showWaitingBubble(id)
+          os.showEmote(id, EmoteType.CELEBRATION, EMOTE_CELEBRATION_DURATION_SEC)
           playDoneSound()
+          fireAlertRef.current?.(AET.TURN_COMPLETE, id, getAgentName(os, id), 'Turn complete — waiting for input')
+        } else if (status === 'active') {
+          // Show lightbulb when waking from idle
+          const ch = os.characters.get(id)
+          if (ch && ch.idleSince !== null) {
+            os.showEmote(id, EmoteType.LIGHTBULB, EMOTE_LIGHTBULB_DURATION_SEC)
+          }
         }
       } else if (msg.type === 'agentToolPermission') {
         const id = msg.id as number
@@ -252,6 +289,8 @@ export function useExtensionMessages(
           }
         })
         os.showPermissionBubble(id)
+        os.showEmote(id, EmoteType.CONFUSION, EMOTE_CONFUSION_DURATION_SEC)
+        fireAlertRef.current?.(AET.PERMISSION_NEEDED, id, getAgentName(os, id), 'Permission required')
       } else if (msg.type === 'subagentToolPermission') {
         const id = msg.id as number
         const parentToolId = msg.parentToolId as string
@@ -273,10 +312,12 @@ export function useExtensionMessages(
           }
         })
         os.clearPermissionBubble(id)
-        // Also clear permission bubbles on all sub-agent characters of this parent
+        os.clearEmote(id)
+        // Also clear permission bubbles and emotes on all sub-agent characters of this parent
         for (const [subId, meta] of os.subagentMeta) {
           if (meta.parentAgentId === id) {
             os.clearPermissionBubble(subId)
+            os.clearEmote(subId)
           }
         }
       } else if (msg.type === 'subagentToolStart') {
@@ -329,6 +370,8 @@ export function useExtensionMessages(
         // Remove sub-agent character
         os.removeSubagent(id, parentToolId)
         setSubagentCharacters((prev) => prev.filter((s) => !(s.parentAgentId === id && s.parentToolId === parentToolId)))
+        os.showEmote(id, EmoteType.HIGH_FIVE, EMOTE_HIGH_FIVE_DURATION_SEC)
+        fireAlertRef.current?.(AET.SUBAGENT_COMPLETED, id, getAgentName(os, id), 'Sub-agent completed task')
       } else if (msg.type === 'characterSpritesLoaded') {
         const characters = msg.characters as Array<{ down: string[][][]; up: string[][][]; right: string[][][] }>
         console.log(`[Webview] Received ${characters.length} pre-colored character sprites`)
@@ -344,16 +387,20 @@ export function useExtensionMessages(
       } else if (msg.type === 'settingsLoaded') {
         const soundOn = msg.soundEnabled as boolean
         setSoundEnabled(soundOn)
+        // Load alert settings if present
+        if (msg.alertSettings) {
+          onAlertSettingsLoadedRef.current?.(msg.alertSettings as AlertSettings)
+        }
       } else if (msg.type === 'furnitureAssetsLoaded') {
         try {
           const catalog = msg.catalog as FurnitureAsset[]
           const sprites = msg.sprites as Record<string, string[][]>
-          console.log(`📦 Webview: Loaded ${catalog.length} furniture assets`)
+          console.log(`[Webview] Loaded ${catalog.length} furniture assets`)
           // Build dynamic catalog immediately so getCatalogEntry() works when layoutLoaded arrives next
           buildDynamicCatalog({ catalog, sprites })
           setLoadedAssets({ catalog, sprites })
         } catch (err) {
-          console.error(`❌ Webview: Error processing furnitureAssetsLoaded:`, err)
+          console.error(`[Webview] Error processing furnitureAssetsLoaded:`, err)
         }
       }
     }

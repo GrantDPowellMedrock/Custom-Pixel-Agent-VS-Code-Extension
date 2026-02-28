@@ -111,3 +111,99 @@ export const CHARACTER_HIT_HALF_WIDTH = 8
 export const CHARACTER_HIT_HEIGHT = 24
 export const TOOL_OVERLAY_VERTICAL_OFFSET = 32
 export const PULSE_ANIMATION_DURATION_SEC = 1.5
+
+// ── Alert / Toast System ───────────────────────────────────
+export const TOAST_MAX_VISIBLE = 4
+export const TOAST_WIDTH_PX = 280
+export const TOAST_HEIGHT_PX = 60
+export const TOAST_GAP_PX = 6
+export const TOAST_MARGIN_RIGHT_PX = 12
+export const TOAST_MARGIN_BOTTOM_PX = 60
+export const TOAST_SLIDE_IN_MS = 200
+export const TOAST_FADE_OUT_MS = 300
+export const TOAST_DEFAULT_DURATION_SEC = 5
+export const TOAST_MIN_DURATION_SEC = 1
+export const TOAST_MAX_DURATION_SEC = 60
+
+export const ALERT_HISTORY_MAX_ENTRIES = 100
+
+// ── Sound Preset Parameters ────────────────────────────────
+/** Chime: ascending E5 -> E6 (current default) */
+export const SOUND_CHIME_FREQ_1 = 659.25
+export const SOUND_CHIME_FREQ_2 = 1318.51
+export const SOUND_CHIME_DELAY = 0.1
+export const SOUND_CHIME_DURATION = 0.18
+export const SOUND_CHIME_VOLUME = 0.14
+
+/** Ding: single C6 bell */
+export const SOUND_DING_FREQ = 1046.5
+export const SOUND_DING_DURATION = 0.25
+export const SOUND_DING_VOLUME = 0.12
+
+/** Alert: descending E6 -> E5 (reverse chime for errors/warnings) */
+export const SOUND_ALERT_FREQ_1 = 1318.51
+export const SOUND_ALERT_FREQ_2 = 659.25
+export const SOUND_ALERT_DELAY = 0.1
+export const SOUND_ALERT_DURATION = 0.18
+export const SOUND_ALERT_VOLUME = 0.14
+
+/** Click: short percussive tick */
+export const SOUND_CLICK_FREQ = 800
+export const SOUND_CLICK_DURATION = 0.05
+export const SOUND_CLICK_VOLUME = 0.10
+
+// ── Alert Defaults ─────────────────────────────────────────
+export const ALERT_DEFAULT_DURATION_SEC = 5
+export const ALERT_IDLE_THRESHOLD_SEC = 30
+
+// ── Activity Timeline ─────────────────────────────────────
+export const TIMELINE_BUFFER_SIZE = 500
+export const TIMELINE_UPDATE_INTERVAL_MS = 1000
+
+/** Time scale options for the timeline view (in seconds) */
+export const TIMELINE_SCALE_5MIN_SEC = 5 * 60
+export const TIMELINE_SCALE_15MIN_SEC = 15 * 60
+export const TIMELINE_SCALE_1HR_SEC = 60 * 60
+/** 0 means show all events */
+export const TIMELINE_SCALE_ALL = 0
+
+export const TIMELINE_ROW_HEIGHT_PX = 32
+export const TIMELINE_LABEL_WIDTH_PX = 120
+export const TIMELINE_TICK_HEIGHT_PX = 8
+export const TIMELINE_TOOLTIP_OFFSET_PX = 8
+export const TIMELINE_MIN_SEGMENT_WIDTH_PX = 2
+
+// ── Agent Statistics ──────────────────────────────────────
+export const STATS_BAR_MAX_WIDTH_PX = 200
+export const STATS_BAR_HEIGHT_PX = 16
+export const STATS_CARD_GAP_PX = 12
+export const STATS_GRID_COLUMNS = 2
+
+// ── Minimap ─────────────────────────────────────────────────
+export const MINIMAP_MAX_WIDTH = 160
+export const MINIMAP_MAX_HEIGHT = 100
+export const MINIMAP_MARGIN_PX = 8
+export const MINIMAP_OPACITY = 0.75
+export const MINIMAP_UPDATE_INTERVAL_MS = 100  // 10fps
+export const MINIMAP_AGENT_DOT_RADIUS = 3
+export const MINIMAP_VIEWPORT_STROKE_WIDTH = 1
+export const MINIMAP_BOTTOM_PX = 50
+export const MINIMAP_RIGHT_PX = 10
+export const MINIMAP_PULSE_INTERVAL_MS = 500
+
+// ── Emotes ─────────────────────────────────────────────────
+export const EMOTE_FRAME_DURATION_SEC = 0.2
+export const EMOTE_VERTICAL_OFFSET_PX = 14
+export const EMOTE_CELEBRATION_DURATION_SEC = 2.0
+export const EMOTE_CONFUSION_DURATION_SEC = 0
+export const EMOTE_FRUSTRATION_DURATION_SEC = 3.0
+export const EMOTE_LIGHTBULB_DURATION_SEC = 1.5
+export const EMOTE_COFFEE_DURATION_SEC = 0
+export const EMOTE_TYPING_FURY_DURATION_SEC = 0
+export const EMOTE_READING_DURATION_SEC = 0
+export const EMOTE_SLEEP_DURATION_SEC = 0
+export const EMOTE_WAVE_DURATION_SEC = 2.0
+export const EMOTE_HIGH_FIVE_DURATION_SEC = 2.0
+export const EMOTE_IDLE_SLEEP_THRESHOLD_SEC = 60
+export const EMOTE_TOOL_TYPING_FURY_THRESHOLD_SEC = 10
+export const EMOTE_TOOL_READING_THRESHOLD_SEC = 5
