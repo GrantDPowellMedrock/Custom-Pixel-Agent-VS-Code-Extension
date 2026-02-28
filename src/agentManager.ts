@@ -9,6 +9,13 @@ import { JSONL_POLL_INTERVAL_MS, TERMINAL_NAME_PREFIX, WORKSPACE_KEY_AGENTS, WOR
 import { migrateAndLoadLayout } from './layoutPersistence.js';
 import { agentLog } from './logBuffer.js';
 
+export interface ProjectGroup {
+	dirBasename: string;
+	label: string;
+	isWorkspaceRoot: boolean;
+	fullPath: string;
+}
+
 export function getSourceFromProjectDir(projectDir: string): 'VS' | 'T' | 'WSL' | null {
 	const dirName = path.basename(projectDir);
 	if (dirName.startsWith('-mnt-')) return 'WSL';
@@ -17,6 +24,70 @@ export function getSourceFromProjectDir(projectDir: string): 'VS' | 'T' | 'WSL' 
 	// Lowercase c- means VS Code extension
 	if (dirName.startsWith('c-')) return 'VS';
 	return null;
+}
+
+/**
+ * Extract meaningful path segments from an encoded project directory name.
+ * Strips encoding prefixes (-mnt-c-, c--, C--) and splits on separators.
+ * e.g. "-mnt-c-X-Files-Repos--Playground" → ["X","Files","Repos","Playground"]
+ *      "c--X-Files-Repos--Playground" → ["X","Files","Repos","Playground"]
+ */
+function extractSegments(dirBasename: string): string[] {
+	let cleaned = dirBasename;
+	// Strip WSL prefix: -mnt-c- (or -mnt-d-, etc.)
+	cleaned = cleaned.replace(/^-mnt-[a-zA-Z]-/, '');
+	// Strip Windows drive prefix: c-- or C-- (uppercase or lowercase letter + --)
+	cleaned = cleaned.replace(/^[a-zA-Z]--/, '');
+	// Split on - but keep multi-char segments (-- was a separator for special chars like ~)
+	return cleaned.split('-').filter(s => s.length > 0);
+}
+
+/**
+ * Build project groups from all scanned directories.
+ * Uses path segment matching to group alternate encodings (WSL/Windows/VS Code)
+ * of the same workspace path together. Identifies child projects by comparing
+ * segment counts against the workspace root.
+ */
+export function buildProjectGroups(allDirs: string[], workspacePath: string): ProjectGroup[] {
+	if (allDirs.length === 0) return [];
+
+	// Get workspace folder name (the human-readable name)
+	const workspaceFolderName = path.basename(workspacePath).replace(/^~/, '');
+
+	// Extract segments from workspace path for comparison
+	const stripped = workspacePath
+		.replace(/^\/mnt\/[a-zA-Z]\//, '')
+		.replace(/^[a-zA-Z]:[\\\/]/, '')
+		.replace(/\\/g, '/');
+	const workspaceSegments = stripped.split('/').filter(s => s)
+		.map(s => s.replace(/[^a-zA-Z0-9]/g, ''))
+		.filter(s => s.length > 0);
+	const workspaceSegCount = workspaceSegments.length;
+
+	// Classify each directory
+	const rawGroups: ProjectGroup[] = allDirs.map(fullPath => {
+		const basename = path.basename(fullPath);
+		const segs = extractSegments(basename);
+
+		// If segment count matches workspace, it's an alternate encoding of the root
+		if (segs.length <= workspaceSegCount) {
+			return { dirBasename: basename, label: workspaceFolderName, isWorkspaceRoot: true, fullPath };
+		}
+
+		// If it has more segments, extract the suffix as the sub-project name
+		const suffix = segs.slice(workspaceSegCount).join('-');
+		return { dirBasename: basename, label: suffix || basename, isWorkspaceRoot: false, fullPath };
+	});
+
+	// Merge alternate encodings into the same group by label
+	const seen = new Map<string, ProjectGroup>();
+	for (const g of rawGroups) {
+		if (!seen.has(g.label)) {
+			seen.set(g.label, g);
+		}
+	}
+
+	return Array.from(seen.values());
 }
 
 export function getProjectDirPath(cwd?: string): string | null {

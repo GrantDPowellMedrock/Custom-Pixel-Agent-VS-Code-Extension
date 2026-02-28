@@ -125,9 +125,11 @@ export function ensureProjectScan(
 				.map(f => path.join(dir, f));
 			for (const f of files) {
 				// Skip if already tracked by an existing agent
+				// Compare by basename since the same UUID file can appear under different path encodings
+				const fBasename = path.basename(f);
 				let alreadyTracked = false;
 				for (const agent of agents.values()) {
-					if (agent.jsonlFile === f) {
+					if (path.basename(agent.jsonlFile) === fBasename) {
 						alreadyTracked = true;
 						break;
 					}
@@ -186,9 +188,11 @@ function scanForNewJsonlFiles(
 			knownJsonlFiles.add(file);
 
 			// Check if this file is already tracked by an existing agent
+			// Compare by basename since the same UUID file can appear under different path encodings
+			const fileBasename = path.basename(file);
 			let alreadyTracked = false;
 			for (const agent of agents.values()) {
-				if (agent.jsonlFile === file) {
+				if (path.basename(agent.jsonlFile) === fileBasename) {
 					alreadyTracked = true;
 					break;
 				}
@@ -320,9 +324,11 @@ function createHeadlessAgent(
 	persistAgents: () => void,
 ): void {
 	// Deduplication: skip if any existing agent already tracks this JSONL file
+	// Compare by basename since the same UUID file can appear under different path encodings
+	const jsonlBasename = path.basename(jsonlFile);
 	for (const agent of agents.values()) {
-		if (agent.jsonlFile === jsonlFile) {
-			console.log(`[Pixel Agents] Skipping duplicate headless agent for ${path.basename(jsonlFile)} (already tracked by agent ${agent.id})`);
+		if (path.basename(agent.jsonlFile) === jsonlBasename) {
+			console.log(`[Pixel Agents] Skipping duplicate headless agent for ${jsonlBasename} (already tracked by agent ${agent.id})`);
 			return;
 		}
 	}
@@ -517,19 +523,21 @@ export function manualRefreshAgents(
 		} catch { /* ignore */ }
 	}
 
-	// 2. Deduplicate: remove agents that share the same JSONL file (keep lowest ID)
-	const seenFiles = new Map<string, number>(); // jsonlFile → agent ID (lowest)
+	// 2. Deduplicate: remove agents that share the same JSONL file basename (keep lowest ID)
+	// Using basename since the same UUID file can appear under different path encodings
+	const seenFiles = new Map<string, number>(); // jsonlBasename → agent ID (lowest)
 	const dupeIds: number[] = [];
 	for (const [id, agent] of agents) {
-		const existing = seenFiles.get(agent.jsonlFile);
+		const basename = path.basename(agent.jsonlFile);
+		const existing = seenFiles.get(basename);
 		if (existing !== undefined) {
 			// Keep the lower ID, mark the higher as duplicate
 			const keepId = Math.min(existing, id);
 			const removeId = Math.max(existing, id);
-			seenFiles.set(agent.jsonlFile, keepId);
+			seenFiles.set(basename, keepId);
 			dupeIds.push(removeId);
 		} else {
-			seenFiles.set(agent.jsonlFile, id);
+			seenFiles.set(basename, id);
 		}
 	}
 	for (const dupeId of dupeIds) {
@@ -559,9 +567,11 @@ export function manualRefreshAgents(
 
 		for (const file of files) {
 			// Skip if already tracked by an existing agent
+			// Compare by basename since the same UUID file can appear under different path encodings
+			const manualBasename = path.basename(file);
 			let alreadyTracked = false;
 			for (const agent of agents.values()) {
-				if (agent.jsonlFile === file) {
+				if (path.basename(agent.jsonlFile) === manualBasename) {
 					alreadyTracked = true;
 					break;
 				}

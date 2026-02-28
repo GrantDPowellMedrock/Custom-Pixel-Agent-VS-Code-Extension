@@ -13,6 +13,7 @@ import {
 	sendLayout,
 	getProjectDirPath,
 	getAllProjectDirPaths,
+	buildProjectGroups,
 } from './agentManager.js';
 import { ensureProjectScan, manualRefreshAgents } from './fileWatcher.js';
 import { loadFurnitureAssets, sendAssetsToWebview, loadFloorTiles, sendFloorTilesToWebview, loadWallTiles, sendWallTilesToWebview, loadCharacterSprites, sendCharacterSpritesToWebview, loadDefaultLayout } from './assetLoader.js';
@@ -371,6 +372,40 @@ export class PixelAgentsViewProvider implements vscode.WebviewViewProvider {
 		const now = Date.now();
 		const agents: Array<Record<string, unknown>> = [];
 
+		// Build project groups for labeling
+		const allDirs = getAllProjectDirPaths();
+		const workspacePath = vscode.workspace.workspaceFolders?.[0]?.uri.fsPath || '';
+		const projectGroups = buildProjectGroups(allDirs, workspacePath);
+
+		// Build a lookup: dirBasename → project group label
+		// buildProjectGroups merges alternate encodings, so we need to map ALL
+		// dir basenames individually using the same segment-based classification.
+		const dirToGroup = new Map<string, { label: string; isWorkspaceRoot: boolean }>();
+		const wsStripped = workspacePath
+			.replace(/^\/mnt\/[a-zA-Z]\//, '')
+			.replace(/^[a-zA-Z]:[\\\/]/, '')
+			.replace(/\\/g, '/');
+		const wsSegs = wsStripped.split('/').filter(s => s)
+			.map(s => s.replace(/[^a-zA-Z0-9]/g, ''))
+			.filter(s => s.length > 0);
+		const wsSegCount = wsSegs.length;
+		const wsFolderName = path.basename(workspacePath).replace(/^~/, '');
+
+		for (const d of allDirs) {
+			const bn = path.basename(d);
+			// Strip encoding prefix and split into segments
+			let cleaned = bn;
+			cleaned = cleaned.replace(/^-mnt-[a-zA-Z]-/, '');
+			cleaned = cleaned.replace(/^[a-zA-Z]--/, '');
+			const segs = cleaned.split('-').filter(s => s.length > 0);
+			if (segs.length <= wsSegCount) {
+				dirToGroup.set(bn, { label: wsFolderName, isWorkspaceRoot: true });
+			} else {
+				const suffix = segs.slice(wsSegCount).join('-');
+				dirToGroup.set(bn, { label: suffix || bn, isWorkspaceRoot: false });
+			}
+		}
+
 		for (const [id, agent] of this.agents) {
 			let mtimeAge = 'unknown';
 			let isError = false;
@@ -391,6 +426,10 @@ export class PixelAgentsViewProvider implements vscode.WebviewViewProvider {
 			else if (createdAgeMs < 3_600_000) createdAge = `${Math.round(createdAgeMs / 60_000)}m ago`;
 			else createdAge = `${Math.round(createdAgeMs / 3_600_000)}h ago`;
 
+			// Find project group for this agent
+			const agentDirBasename = path.basename(agent.projectDir);
+			const groupInfo = dirToGroup.get(agentDirBasename);
+
 			agents.push({
 				id,
 				source: agent.source,
@@ -404,24 +443,27 @@ export class PixelAgentsViewProvider implements vscode.WebviewViewProvider {
 				isWaiting: agent.isWaiting,
 				isError,
 				isVisible: !this.hiddenAgentIds.has(id),
+				projectGroup: groupInfo?.label ?? agentDirBasename,
+				isWorkspaceRoot: groupInfo?.isWorkspaceRoot ?? false,
 			});
 		}
 
 		// Detect duplicates
 		const fileToIds = new Map<string, number[]>();
 		for (const [id, agent] of this.agents) {
-			const ids = fileToIds.get(agent.jsonlFile) || [];
+			const basename = path.basename(agent.jsonlFile);
+			const ids = fileToIds.get(basename) || [];
 			ids.push(id);
-			fileToIds.set(agent.jsonlFile, ids);
+			fileToIds.set(basename, ids);
 		}
 		const duplicates: Array<{ file: string; agentIds: number[] }> = [];
 		for (const [file, ids] of fileToIds) {
 			if (ids.length > 1) {
-				duplicates.push({ file: path.basename(file), agentIds: ids });
+				duplicates.push({ file, agentIds: ids });
 			}
 		}
 
-		const scannedDirs = getAllProjectDirPaths().map(d => path.basename(d));
+		const scannedDirs = allDirs.map(d => path.basename(d));
 
 		this.webview.postMessage({
 			type: 'consoleData',
@@ -431,6 +473,11 @@ export class PixelAgentsViewProvider implements vscode.WebviewViewProvider {
 				knownFileCount: this.knownJsonlFiles.size,
 				duplicates,
 				logs: getLogs(),
+				projectGroups: projectGroups.map(g => ({
+					label: g.label,
+					isWorkspaceRoot: g.isWorkspaceRoot,
+					dirBasename: g.dirBasename,
+				})),
 			},
 		});
 	}

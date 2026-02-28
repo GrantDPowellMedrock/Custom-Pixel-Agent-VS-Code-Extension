@@ -14,6 +14,14 @@ export interface AgentConsoleEntry {
   isWaiting: boolean
   isError: boolean
   isVisible: boolean
+  projectGroup: string
+  isWorkspaceRoot: boolean
+}
+
+export interface ProjectGroupInfo {
+  label: string
+  isWorkspaceRoot: boolean
+  dirBasename: string
 }
 
 export interface LogEntry {
@@ -28,6 +36,7 @@ export interface ConsoleData {
   knownFileCount: number
   duplicates: Array<{ file: string; agentIds: number[] }>
   logs: LogEntry[]
+  projectGroups?: ProjectGroupInfo[]
 }
 
 interface ConsoleModalProps {
@@ -82,6 +91,7 @@ export function ConsoleModal({ isOpen, onClose }: ConsoleModalProps) {
   const [data, setData] = useState<ConsoleData | null>(null)
   const [hovered, setHovered] = useState<string | null>(null)
   const [logsOpen, setLogsOpen] = useState(false)
+  const [collapsedGroups, setCollapsedGroups] = useState<Set<string>>(new Set())
 
   useEffect(() => {
     if (!isOpen) return
@@ -176,34 +186,108 @@ export function ConsoleModal({ isOpen, onClose }: ConsoleModalProps) {
               </div>
             )}
 
-            {/* Agent list — diagnostic detail */}
-            {data.agents.map((agent) => {
-              const st = statusText(agent)
-              return (
-                <div key={agent.id} style={rowStyle}>
-                  <div style={{ display: 'flex', gap: 8, alignItems: 'center' }}>
-                    <span style={{ color: '#666' }}>#{agent.id}</span>
-                    <span style={{ color: sourceColor(agent.source), fontWeight: 'bold' }}>
-                      {agent.source || '?'}
-                    </span>
-                    <span style={{ color: st.color }}>[{st.text}]</span>
-                    <span style={{ color: agent.isVisible ? '#cdd6f4' : '#666' }}>
-                      {agent.label || '(unnamed)'}
-                    </span>
-                    {!agent.isVisible && <span style={{ color: '#666' }}>[hidden]</span>}
-                  </div>
-                  <div style={{ color: '#555', fontSize: '14px', paddingLeft: 16 }}>
-                    {agent.isHeadless ? 'headless' : 'terminal'} | file: {agent.mtimeAge} | created: {agent.createdAge} | {agent.jsonlFile}
-                  </div>
-                </div>
-              )
-            })}
+            {/* Agent list — grouped by project */}
+            {(() => {
+              const projectGroups = data.projectGroups || []
+              const hasMultipleGroups = projectGroups.length > 1
 
-            {data.agents.length === 0 && (
-              <div style={{ ...rowStyle, color: '#666', textAlign: 'center' }}>
-                No agents tracked.
-              </div>
-            )}
+              // Build groups from projectGroups (includes empty groups)
+              const agentsByGroup = new Map<string, AgentConsoleEntry[]>()
+              const groupInfoMap = new Map<string, ProjectGroupInfo>()
+              for (const g of projectGroups) {
+                agentsByGroup.set(g.label, [])
+                groupInfoMap.set(g.label, g)
+              }
+              for (const agent of data.agents) {
+                const key = agent.projectGroup || 'Unknown'
+                const list = agentsByGroup.get(key) || []
+                list.push(agent)
+                agentsByGroup.set(key, list)
+              }
+
+              // Sort: workspace root first, then alphabetical
+              const sortedKeys = [...agentsByGroup.keys()].sort((a, b) => {
+                const aInfo = groupInfoMap.get(a)
+                const bInfo = groupInfoMap.get(b)
+                if (aInfo?.isWorkspaceRoot && !bInfo?.isWorkspaceRoot) return -1
+                if (!aInfo?.isWorkspaceRoot && bInfo?.isWorkspaceRoot) return 1
+                return a.localeCompare(b)
+              })
+
+              if (data.agents.length === 0 && !hasMultipleGroups) {
+                return (
+                  <div style={{ ...rowStyle, color: '#666', textAlign: 'center' }}>
+                    No agents tracked.
+                  </div>
+                )
+              }
+
+              return sortedKeys.map(groupKey => {
+                const groupAgents = agentsByGroup.get(groupKey) || []
+                const isCollapsed = collapsedGroups.has(groupKey)
+                const info = groupInfoMap.get(groupKey)
+                const isRoot = info?.isWorkspaceRoot ?? false
+
+                return (
+                  <div key={groupKey}>
+                    {hasMultipleGroups && (
+                      <div
+                        onClick={() => {
+                          if (groupAgents.length === 0) return
+                          setCollapsedGroups(prev => {
+                            const next = new Set(prev)
+                            if (next.has(groupKey)) next.delete(groupKey)
+                            else next.add(groupKey)
+                            return next
+                          })
+                        }}
+                        style={{
+                          ...rowStyle,
+                          cursor: groupAgents.length > 0 ? 'pointer' : 'default',
+                          userSelect: 'none',
+                          color: isRoot ? '#89b4fa' : '#cba6f7',
+                          background: 'rgba(255,255,255,0.02)',
+                          borderBottom: '1px solid var(--pixel-border)',
+                          display: 'flex',
+                          alignItems: 'center',
+                          gap: 6,
+                          opacity: groupAgents.length === 0 ? 0.5 : 1,
+                        }}
+                      >
+                        {groupAgents.length > 0 && (
+                          <span style={{ display: 'inline-block', transform: isCollapsed ? 'rotate(0deg)' : 'rotate(90deg)', transition: 'none', fontSize: '12px' }}>
+                            {'\u25B6'}
+                          </span>
+                        )}
+                        <span style={{ fontWeight: 'bold' }}>{groupKey}</span>
+                        <span style={{ color: '#666', fontWeight: 'normal' }}>({groupAgents.length})</span>
+                      </div>
+                    )}
+                    {(!hasMultipleGroups || !isCollapsed) && groupAgents.map((agent) => {
+                      const st = statusText(agent)
+                      return (
+                        <div key={agent.id} style={{ ...rowStyle, paddingLeft: hasMultipleGroups ? 24 : 10 }}>
+                          <div style={{ display: 'flex', gap: 8, alignItems: 'center' }}>
+                            <span style={{ color: '#666' }}>#{agent.id}</span>
+                            <span style={{ color: sourceColor(agent.source), fontWeight: 'bold' }}>
+                              {agent.source || '?'}
+                            </span>
+                            <span style={{ color: st.color }}>[{st.text}]</span>
+                            <span style={{ color: agent.isVisible ? '#cdd6f4' : '#666' }}>
+                              {agent.label || '(unnamed)'}
+                            </span>
+                            {!agent.isVisible && <span style={{ color: '#666' }}>[hidden]</span>}
+                          </div>
+                          <div style={{ color: '#555', fontSize: '14px', paddingLeft: 16 }}>
+                            {agent.isHeadless ? 'headless' : 'terminal'} | file: {agent.mtimeAge} | created: {agent.createdAge} | {agent.jsonlFile}
+                          </div>
+                        </div>
+                      )
+                    })}
+                  </div>
+                )
+              })
+            })()}
 
             {/* Logs section */}
             <div
