@@ -31,13 +31,14 @@ function getStatusText(
   idleSince: number | null,
   now: number,
 ): string {
-  // If idle with timer, show incrementing idle counter
+  // Check waiting status BEFORE idle timer — waiting is a distinct state
+  const status = agentStatuses[id]
+  if (status === 'waiting') return 'WAITING'
+
+  // If idle with timer (and not waiting), show incrementing idle counter
   if (!isActive && idleSince !== null) {
     return formatIdleTime(idleSince, now)
   }
-
-  const status = agentStatuses[id]
-  if (status === 'waiting') return 'WAITING'
 
   // Active: check for tool activity
   const tools = agentTools[id]

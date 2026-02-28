@@ -32,8 +32,11 @@ export function formatToolStatus(toolName: string, input: Record<string, unknown
 		case 'WebFetch': return 'Fetching web content';
 		case 'WebSearch': return 'Searching the web';
 		case 'Task': {
+			// Prefer 'name' (teammate name like "diagnostics") over 'description' (task prompt)
+			const name = typeof input.name === 'string' ? input.name : '';
 			const desc = typeof input.description === 'string' ? input.description : '';
-			return desc ? `Subtask: ${desc.length > TASK_DESCRIPTION_DISPLAY_MAX_LENGTH ? desc.slice(0, TASK_DESCRIPTION_DISPLAY_MAX_LENGTH) + '\u2026' : desc}` : 'Running subtask';
+			const label = name || desc;
+			return label ? `Subtask: ${label.length > TASK_DESCRIPTION_DISPLAY_MAX_LENGTH ? label.slice(0, TASK_DESCRIPTION_DISPLAY_MAX_LENGTH) + '\u2026' : label}` : 'Running subtask';
 		}
 		case 'AskUserQuestion': return 'Waiting for your answer';
 		case 'EnterPlanMode': return 'Planning';
@@ -171,10 +174,14 @@ export function processTranscriptLine(
 				status: 'waiting',
 			});
 		}
-		// Live name updates: detect custom-title (from /rename) and slug records as they stream
+		// Live name updates: detect custom-title, agent-name, and slug records as they stream
 		if (record.type === 'custom-title' && record.customTitle && typeof record.customTitle === 'string') {
 			agent.label = record.customTitle;
 			webviewRef.current?.postMessage({ type: 'agentLabel', id: agentId, label: record.customTitle });
+		} else if (record.type === 'agent-name' && record.agentName && typeof record.agentName === 'string') {
+			// Team agent names (e.g. @console-logger, @diagnostics) — overwrite slug but not custom-title
+			agent.label = record.agentName;
+			webviewRef.current?.postMessage({ type: 'agentLabel', id: agentId, label: record.agentName });
 		} else if (!agent.label && record.slug && typeof record.slug === 'string') {
 			// Only use slug if we don't have a better name yet
 			agent.label = record.slug;
