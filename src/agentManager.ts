@@ -76,14 +76,12 @@ export function getAllProjectDirPaths(cwd?: string): string[] {
 				searchFrom = idx + seg.length;
 			}
 
-			// Also verify the last segment ends the directory name (prevent matching subdirs
-			// like -mnt-c-X-Files-Repos--Playground-subproject when we want just Playground)
+			// Include both exact matches AND subdirectory projects.
+			// Team agents may /add-dir into subdirectories, creating JSONL files
+			// in project dirs like Playground-Custom-Pixel-Agent-VS-Code-Extension
+			// which should still be tracked by the parent Playground workspace.
 			if (matched) {
-				const lastSeg = cleanSegments[cleanSegments.length - 1];
-				const lastIdx = dir.lastIndexOf(lastSeg);
-				if (lastIdx + lastSeg.length === dir.length) {
-					existing.push(fullPath);
-				}
+				existing.push(fullPath);
 			}
 		}
 	} catch { /* projects dir may not exist */ }
