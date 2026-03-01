@@ -17,7 +17,7 @@ import {
 } from './agentManager.js';
 import { ensureProjectScan, manualRefreshAgents } from './fileWatcher.js';
 import { loadFurnitureAssets, sendAssetsToWebview, loadFloorTiles, sendFloorTilesToWebview, loadWallTiles, sendWallTilesToWebview, loadCharacterSprites, sendCharacterSpritesToWebview, loadDefaultLayout } from './assetLoader.js';
-import { WORKSPACE_KEY_AGENT_SEATS, GLOBAL_KEY_SOUND_ENABLED, GLOBAL_KEY_ALERT_SETTINGS, GLOBAL_KEY_PINNED_AGENTS, GLOBAL_KEY_AMBIANCE_SETTINGS, GLOBAL_KEY_MINIMAP_ENABLED, GLOBAL_KEY_SERVER_ENABLED, DEFAULT_SERVER_PORT } from './constants.js';
+import { WORKSPACE_KEY_AGENT_SEATS, GLOBAL_KEY_SOUND_ENABLED, GLOBAL_KEY_ALERT_SETTINGS, GLOBAL_KEY_PINNED_AGENTS, GLOBAL_KEY_AMBIANCE_SETTINGS, GLOBAL_KEY_MINIMAP_ENABLED, GLOBAL_KEY_SERVER_ENABLED, DEFAULT_SERVER_PORT, COMMAND_COPY_SERVER_URL } from './constants.js';
 import { PixelAgentServer } from './httpServer.js';
 import { loadProfiles, saveProfiles, matchProfile, matchProfileByOriginalName, createProfile, updateProfileStats, deleteProfile } from './profileManager.js';
 import type { AgentProfile } from './profileManager.js';
@@ -60,6 +60,7 @@ export class PixelAgentsViewProvider implements vscode.WebviewViewProvider {
 	// Localhost HTTP server for multi-device viewing
 	server: PixelAgentServer | null = null;
 	serverStatusBar: vscode.StatusBarItem | null = null;
+	serverTunnelUrl: string | null = null;
 
 	// Persistent agent profiles
 	profiles: AgentProfile[] = [];
@@ -541,6 +542,7 @@ export class PixelAgentsViewProvider implements vscode.WebviewViewProvider {
 		if (this.server?.getUrl()) {
 			this.server.stop();
 			this.server = null;
+			this.serverTunnelUrl = null;
 			this.serverStatusBar?.dispose();
 			this.serverStatusBar = null;
 			this.context.globalState.update(GLOBAL_KEY_SERVER_ENABLED, false);
@@ -548,6 +550,7 @@ export class PixelAgentsViewProvider implements vscode.WebviewViewProvider {
 		} else {
 			const distPath = path.join(this.extensionUri.fsPath, 'dist');
 			this.server = new PixelAgentServer();
+			this.serverTunnelUrl = null;
 			// Register message handler so browser clients can interact
 			this.server.onMessage((msg) => {
 				this.handleWebviewMessage(msg);
@@ -556,15 +559,62 @@ export class PixelAgentsViewProvider implements vscode.WebviewViewProvider {
 			this.server.onClientConnect(() => {
 				this.replayStateToServer();
 			});
-			const url = this.server.start(DEFAULT_SERVER_PORT, distPath);
-			vscode.window.showInformationMessage(`Pixel Agents: Server started at ${url}`);
-			// Status bar
+			const localUrl = this.server.start(DEFAULT_SERVER_PORT, distPath);
+
+			// Status bar — show local URL first, then upgrade to tunnel URL if available
 			this.serverStatusBar = vscode.window.createStatusBarItem(vscode.StatusBarAlignment.Right, 100);
-			this.serverStatusBar.text = `$(globe) ${url}`;
+			this.serverStatusBar.text = `$(globe) ${localUrl}`;
 			this.serverStatusBar.tooltip = 'Pixel Agents Server — click to copy URL';
-			this.serverStatusBar.command = 'pixel-agents.toggleServer';
+			this.serverStatusBar.command = COMMAND_COPY_SERVER_URL;
 			this.serverStatusBar.show();
 			this.context.globalState.update(GLOBAL_KEY_SERVER_ENABLED, true);
+
+			// Request a dev tunnel for remote access
+			this.setupTunnel(localUrl);
+		}
+	}
+
+	/** Copy the best available server URL to clipboard */
+	copyServerUrl(): void {
+		const url = this.serverTunnelUrl || this.server?.getUrl();
+		if (url) {
+			vscode.env.clipboard.writeText(url);
+			vscode.window.showInformationMessage(`Copied: ${url}`);
+		} else {
+			vscode.window.showInformationMessage('Pixel Agents: Server is not running.');
+		}
+	}
+
+	/** Request a VS Code dev tunnel and update the status bar with the public URL */
+	private async setupTunnel(localUrl: string): Promise<void> {
+		try {
+			const localUri = vscode.Uri.parse(localUrl);
+			const externalUri = await vscode.env.asExternalUri(localUri);
+			const tunnelUrl = externalUri.toString().replace(/\/$/, '');
+
+			// If we got back a different URL, it's a real tunnel
+			if (tunnelUrl !== localUrl) {
+				this.serverTunnelUrl = tunnelUrl;
+				if (this.serverStatusBar) {
+					this.serverStatusBar.text = `$(globe) ${tunnelUrl}`;
+					this.serverStatusBar.tooltip = `Pixel Agents Server\nLocal: ${localUrl}\nTunnel: ${tunnelUrl}\nClick to copy`;
+				}
+				vscode.window.showInformationMessage(
+					`Pixel Agents: Server live at ${tunnelUrl}`,
+					'Copy URL',
+				).then((choice) => {
+					if (choice === 'Copy URL') {
+						vscode.env.clipboard.writeText(tunnelUrl);
+					}
+				});
+			} else {
+				vscode.window.showInformationMessage(
+					`Pixel Agents: Server started at ${localUrl} (sign in to GitHub for remote tunnel access)`,
+				);
+			}
+		} catch {
+			// Tunnel not available — local-only is fine
+			vscode.window.showInformationMessage(`Pixel Agents: Server started at ${localUrl}`);
 		}
 	}
 

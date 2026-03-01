@@ -1,6 +1,6 @@
 import * as vscode from 'vscode';
 import { PixelAgentsViewProvider } from './PixelAgentsViewProvider.js';
-import { VIEW_ID, COMMAND_SHOW_PANEL, COMMAND_EXPORT_DEFAULT_LAYOUT, COMMAND_TOGGLE_SERVER } from './constants.js';
+import { VIEW_ID, COMMAND_SHOW_PANEL, COMMAND_EXPORT_DEFAULT_LAYOUT, COMMAND_TOGGLE_SERVER, COMMAND_COPY_SERVER_URL } from './constants.js';
 
 let providerInstance: PixelAgentsViewProvider | undefined;
 
@@ -27,6 +27,12 @@ export function activate(context: vscode.ExtensionContext) {
 	context.subscriptions.push(
 		vscode.commands.registerCommand(COMMAND_TOGGLE_SERVER, () => {
 			provider.toggleServer();
+		})
+	);
+
+	context.subscriptions.push(
+		vscode.commands.registerCommand(COMMAND_COPY_SERVER_URL, () => {
+			provider.copyServerUrl();
 		})
 	);
 }

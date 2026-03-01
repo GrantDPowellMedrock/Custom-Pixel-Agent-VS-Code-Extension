@@ -31,6 +31,10 @@
       {
         "command": "pixel-agents.toggleServer",
         "title": "Pixel Agents: Toggle Localhost Server"
+      },
+      {
+        "command": "pixel-agents.copyServerUrl",
+        "title": "Pixel Agents: Copy Server URL"
       }
     ],
     "viewsContainers": {
