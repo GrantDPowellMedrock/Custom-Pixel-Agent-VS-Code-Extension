@@ -17,7 +17,7 @@ import {
 } from './agentManager.js';
 import { ensureProjectScan, manualRefreshAgents } from './fileWatcher.js';
 import { loadFurnitureAssets, sendAssetsToWebview, loadFloorTiles, sendFloorTilesToWebview, loadWallTiles, sendWallTilesToWebview, loadCharacterSprites, sendCharacterSpritesToWebview, loadDefaultLayout } from './assetLoader.js';
-import { WORKSPACE_KEY_AGENT_SEATS, GLOBAL_KEY_SOUND_ENABLED, GLOBAL_KEY_ALERT_SETTINGS, GLOBAL_KEY_PINNED_AGENTS, GLOBAL_KEY_AMBIANCE_SETTINGS, GLOBAL_KEY_MINIMAP_ENABLED, GLOBAL_KEY_SERVER_ENABLED, DEFAULT_SERVER_PORT, COMMAND_COPY_SERVER_URL } from './constants.js';
+import { WORKSPACE_KEY_AGENT_SEATS, GLOBAL_KEY_SOUND_ENABLED, GLOBAL_KEY_ALERT_SETTINGS, GLOBAL_KEY_PINNED_AGENTS, GLOBAL_KEY_AMBIANCE_SETTINGS, GLOBAL_KEY_MINIMAP_ENABLED, GLOBAL_KEY_SERVER_ENABLED, DEFAULT_SERVER_PORT, MAX_SERVER_PORT, COMMAND_COPY_SERVER_URL } from './constants.js';
 import { PixelAgentServer } from './httpServer.js';
 import { loadProfiles, saveProfiles, matchProfile, matchProfileByOriginalName, createProfile, updateProfileStats, deleteProfile } from './profileManager.js';
 import type { AgentProfile } from './profileManager.js';
@@ -26,6 +26,7 @@ import type { LayoutWatcher } from './layoutPersistence.js';
 import { loadRoomSystem, saveRoomSystem, createRoom as createRoomFn, deleteRoom as deleteRoomFn, renameRoom as renameRoomFn, getRoom, setAgentRoom } from './roomManager.js';
 import type { RoomSystem } from './roomManager.js';
 import { agentLog, getLogs } from './logBuffer.js';
+import { registerServer, unregisterServer, updateTunnelUrl, readRegistry } from './serverRegistry.js';
 
 export class PixelAgentsViewProvider implements vscode.WebviewViewProvider {
 	nextAgentId = { current: 1 };
@@ -247,7 +248,9 @@ export class PixelAgentsViewProvider implements vscode.WebviewViewProvider {
 			// Auto-start server if it was enabled when VS Code last closed
 			const serverWasEnabled = this.context.globalState.get<boolean>(GLOBAL_KEY_SERVER_ENABLED, false);
 			if (serverWasEnabled && !this.server?.getUrl()) {
-				this.toggleServer();
+				this.toggleServer().catch(err => {
+					console.error('[Pixel Agents] Auto-start server failed:', err);
+				});
 			}
 
 			const projectDir = getProjectDirPath();
@@ -538,8 +541,9 @@ export class PixelAgentsViewProvider implements vscode.WebviewViewProvider {
 	}
 
 	/** Toggle the localhost HTTP server */
-	toggleServer(): void {
+	async toggleServer(): Promise<void> {
 		if (this.server?.getUrl()) {
+			unregisterServer(process.pid);
 			this.server.stop();
 			this.server = null;
 			this.serverTunnelUrl = null;
@@ -559,18 +563,36 @@ export class PixelAgentsViewProvider implements vscode.WebviewViewProvider {
 			this.server.onClientConnect(() => {
 				this.replayStateToServer();
 			});
-			const localUrl = this.server.start(DEFAULT_SERVER_PORT, distPath);
+			// Wire up sessions endpoint
+			this.server.onSessionsRequest(() => readRegistry());
 
-			// Status bar — show local URL first, then upgrade to tunnel URL if available
-			this.serverStatusBar = vscode.window.createStatusBarItem(vscode.StatusBarAlignment.Right, 100);
-			this.serverStatusBar.text = `$(globe) ${localUrl}`;
-			this.serverStatusBar.tooltip = 'Pixel Agents Server — click to copy URL';
-			this.serverStatusBar.command = COMMAND_COPY_SERVER_URL;
-			this.serverStatusBar.show();
-			this.context.globalState.update(GLOBAL_KEY_SERVER_ENABLED, true);
+			try {
+				const { port, url: localUrl } = await this.server.startWithPortScan(DEFAULT_SERVER_PORT, MAX_SERVER_PORT, distPath);
 
-			// Request a dev tunnel for remote access
-			this.setupTunnel(localUrl);
+				// Register in the shared server registry
+				const workspace = vscode.workspace.workspaceFolders?.[0]?.name || 'Unknown';
+				registerServer({
+					port,
+					workspace,
+					pid: process.pid,
+					tunnelUrl: null,
+					startedAt: new Date().toISOString(),
+				});
+
+				// Status bar — show local URL first, then upgrade to tunnel URL if available
+				this.serverStatusBar = vscode.window.createStatusBarItem(vscode.StatusBarAlignment.Right, 100);
+				this.serverStatusBar.text = `$(globe) ${localUrl}`;
+				this.serverStatusBar.tooltip = 'Pixel Agents Server — click to copy URL';
+				this.serverStatusBar.command = COMMAND_COPY_SERVER_URL;
+				this.serverStatusBar.show();
+				this.context.globalState.update(GLOBAL_KEY_SERVER_ENABLED, true);
+
+				// Request a dev tunnel for remote access
+				this.setupTunnel(localUrl);
+			} catch (err) {
+				this.server = null;
+				vscode.window.showErrorMessage(`Pixel Agents: Failed to start server — ${err}`);
+			}
 		}
 	}
 
@@ -595,6 +617,7 @@ export class PixelAgentsViewProvider implements vscode.WebviewViewProvider {
 			// If we got back a different URL, it's a real tunnel
 			if (tunnelUrl !== localUrl) {
 				this.serverTunnelUrl = tunnelUrl;
+				updateTunnelUrl(process.pid, tunnelUrl);
 				if (this.serverStatusBar) {
 					this.serverStatusBar.text = `$(globe) ${tunnelUrl}`;
 					this.serverStatusBar.tooltip = `Pixel Agents Server\nLocal: ${localUrl}\nTunnel: ${tunnelUrl}\nClick to copy`;
@@ -777,6 +800,9 @@ export class PixelAgentsViewProvider implements vscode.WebviewViewProvider {
 	}
 
 	dispose() {
+		if (this.server) {
+			unregisterServer(process.pid);
+		}
 		this.server?.stop();
 		this.server = null;
 		this.serverStatusBar?.dispose();

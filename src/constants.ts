@@ -44,7 +44,9 @@ export const GLOBAL_KEY_MINIMAP_ENABLED = 'pixel-agents.minimapEnabled';
 
 // ── Localhost Server ──────────────────────────────────────
 export const DEFAULT_SERVER_PORT = 7842;
+export const MAX_SERVER_PORT = 7852;
 export const GLOBAL_KEY_SERVER_ENABLED = 'pixel-agents.serverEnabled';
+export const REGISTRY_FILE_NAME = 'servers.json';
 
 // ── VS Code Identifiers ─────────────────────────────────────
 export const VIEW_ID = 'pixel-agents.panelView';

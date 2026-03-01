@@ -21,10 +21,13 @@ interface SSEClient {
 	id: number;
 }
 
-/** Injected script that provides acquireVsCodeApi shim and SSE bridge */
-const BROWSER_SHIM_SCRIPT = `
+/** Generate the browser shim script with dynamic port injection */
+function getBrowserShimScript(port: number): string {
+	return `
 <script>
 (function() {
+  window.__PIXEL_AGENTS_BROWSER__ = true;
+  window.__PIXEL_AGENTS_PORT__ = ${port};
   // Shim acquireVsCodeApi for browser mode — postMessage routes through HTTP server
   window.acquireVsCodeApi = function() {
     return {
@@ -51,6 +54,7 @@ const BROWSER_SHIM_SCRIPT = `
 })();
 </script>
 `;
+}
 
 export class PixelAgentServer {
 	private server: http.Server | null = null;
@@ -60,6 +64,7 @@ export class PixelAgentServer {
 	private distPath = '';
 	private messageHandler: ((message: Record<string, unknown>) => void) | null = null;
 	private connectHandler: (() => void) | null = null;
+	private sessionsProvider: (() => unknown[]) | null = null;
 
 	/** Register a handler for messages received from browser clients */
 	onMessage(handler: (message: Record<string, unknown>) => void): void {
@@ -71,32 +76,52 @@ export class PixelAgentServer {
 		this.connectHandler = handler;
 	}
 
-	/** Start the server. Returns the URL. */
-	start(port: number, distPath: string): string {
+	/** Register a provider for the /api/sessions endpoint */
+	onSessionsRequest(provider: () => unknown[]): void {
+		this.sessionsProvider = provider;
+	}
+
+	/** Try to listen on a specific port. Resolves on success, rejects on error. */
+	private tryListen(port: number): Promise<void> {
+		return new Promise((resolve, reject) => {
+			const srv = http.createServer((req, res) => {
+				this.handleRequest(req, res);
+			});
+			srv.once('error', (err: NodeJS.ErrnoException) => {
+				srv.close();
+				reject(err);
+			});
+			srv.listen(port, '0.0.0.0', () => {
+				this.server = srv;
+				resolve();
+			});
+		});
+	}
+
+	/** Start the server with port scanning. Returns { port, url }. */
+	async startWithPortScan(startPort: number, maxPort: number, distPath: string): Promise<{ port: number; url: string }> {
 		if (this.server) {
 			this.stop();
 		}
 
-		this.port = port;
 		this.distPath = distPath;
 
-		this.server = http.createServer((req, res) => {
-			this.handleRequest(req, res);
-		});
-
-		this.server.listen(port, '0.0.0.0', () => {
-			console.log(`[Pixel Agents Server] Listening on http://0.0.0.0:${port}`);
-		});
-
-		this.server.on('error', (err: NodeJS.ErrnoException) => {
-			if (err.code === 'EADDRINUSE') {
-				console.error(`[Pixel Agents Server] Port ${port} is already in use`);
-			} else {
-				console.error(`[Pixel Agents Server] Error:`, err);
+		for (let port = startPort; port <= maxPort; port++) {
+			try {
+				await this.tryListen(port);
+				this.port = port;
+				console.log(`[Pixel Agents Server] Listening on http://0.0.0.0:${port}`);
+				return { port, url: `http://localhost:${port}` };
+			} catch (err: unknown) {
+				const code = (err as NodeJS.ErrnoException).code;
+				if (code === 'EADDRINUSE' && port < maxPort) {
+					continue; // Try next port
+				}
+				throw err;
 			}
-		});
+		}
 
-		return `http://localhost:${port}`;
+		throw new Error(`[Pixel Agents Server] No available port in range ${startPort}–${maxPort}`);
 	}
 
 	/** Stop the server and close all SSE connections */
@@ -113,6 +138,7 @@ export class PixelAgentServer {
 		}
 		this.messageHandler = null;
 		this.connectHandler = null;
+		this.sessionsProvider = null;
 		console.log('[Pixel Agents Server] Stopped');
 	}
 
@@ -159,6 +185,14 @@ export class PixelAgentServer {
 		// SSE endpoint
 		if (url === '/api/events') {
 			this.handleSSE(res);
+			return;
+		}
+
+		// Sessions endpoint — returns all registered server sessions
+		if (url === '/api/sessions') {
+			const sessions = this.sessionsProvider ? this.sessionsProvider() : [];
+			res.writeHead(200, { 'Content-Type': 'application/json' });
+			res.end(JSON.stringify(sessions));
 			return;
 		}
 
@@ -265,7 +299,7 @@ export class PixelAgentServer {
 		if (filePath === '/index.html') {
 			let html = fs.readFileSync(fullPath, 'utf-8');
 			// Inject shim before </head>
-			html = html.replace('</head>', BROWSER_SHIM_SCRIPT + '</head>');
+			html = html.replace('</head>', getBrowserShimScript(this.port) + '</head>');
 			res.writeHead(200, { 'Content-Type': 'text/html' });
 			res.end(html);
 			return;

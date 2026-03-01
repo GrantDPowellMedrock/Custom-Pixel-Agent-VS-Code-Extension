@@ -18,6 +18,7 @@ import { AgentLabels } from './components/AgentLabels.js'
 import { Minimap } from './components/Minimap.js'
 import { ToastContainer } from './components/ToastContainer.js'
 // RoomTabs removed — room management moved to BottomToolbar Agents menu
+import { SessionPicker } from './components/SessionPicker.js'
 import { useAlerts } from './hooks/useAlerts.js'
 import { useActivityTimeline } from './hooks/useActivityTimeline.js'
 import type { AmbianceSettings } from './office/types.js'
@@ -299,6 +300,7 @@ function App() {
 
   return (
     <div ref={containerRef} style={{ width: '100%', height: '100%', position: 'relative', overflow: 'hidden' }}>
+      <SessionPicker />
       <style>{`
         @keyframes pixel-agents-pulse {
           0%, 100% { opacity: 1; }
