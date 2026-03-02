@@ -18,17 +18,11 @@ declare global {
 
 const SESSION_POLL_INTERVAL_MS = 5000
 const TAB_BAR_HEIGHT = 28
-const DEFAULT_PANEL_HEIGHT = 220
-const MIN_PANEL_HEIGHT = 80
-const MAX_PANEL_HEIGHT = 600
-const RESIZE_HANDLE_SIZE = 6
-const DIVIDER_SIZE = 6
-const MIN_PANEL_WIDTH_PCT = 10
+const DEFAULT_PANEL_HEIGHT = 280
+const MIN_PANEL_HEIGHT = 100
+const MAX_PANEL_HEIGHT = 800
 const STORAGE_KEY_PINNED = 'pixel-agents-pinned-sessions'
 const STORAGE_KEY_PANEL_HEIGHT = 'pixel-agents-panel-height'
-const STORAGE_KEY_PANEL_WIDTHS = 'pixel-agents-panel-widths'
-
-// ── localStorage helpers ──────────────────────────────────
 
 function loadPinnedPorts(): Set<number> {
   try {
@@ -37,11 +31,9 @@ function loadPinnedPorts(): Set<number> {
   } catch { /* ignore */ }
   return new Set()
 }
-
 function savePinnedPorts(ports: Set<number>): void {
   try { localStorage.setItem(STORAGE_KEY_PINNED, JSON.stringify([...ports])) } catch { /* ignore */ }
 }
-
 function loadPanelHeight(): number {
   try {
     const h = parseInt(localStorage.getItem(STORAGE_KEY_PANEL_HEIGHT) || '', 10)
@@ -49,25 +41,9 @@ function loadPanelHeight(): number {
   } catch { /* ignore */ }
   return DEFAULT_PANEL_HEIGHT
 }
-
 function savePanelHeight(h: number): void {
   try { localStorage.setItem(STORAGE_KEY_PANEL_HEIGHT, String(h)) } catch { /* ignore */ }
 }
-
-/** Load per-port width percentages: Record<port, pct> */
-function loadPanelWidths(): Record<number, number> {
-  try {
-    const raw = localStorage.getItem(STORAGE_KEY_PANEL_WIDTHS)
-    if (raw) return JSON.parse(raw) as Record<number, number>
-  } catch { /* ignore */ }
-  return {}
-}
-
-function savePanelWidths(w: Record<number, number>): void {
-  try { localStorage.setItem(STORAGE_KEY_PANEL_WIDTHS, JSON.stringify(w)) } catch { /* ignore */ }
-}
-
-// ── Component ─────────────────────────────────────────────
 
 interface SessionPickerProps {
   onHeightChange?: (height: number) => void
@@ -77,25 +53,13 @@ export function SessionPicker({ onHeightChange }: SessionPickerProps) {
   const [sessions, setSessions] = useState<Session[]>([])
   const [pinnedPorts, setPinnedPorts] = useState<Set<number>>(loadPinnedPorts)
   const [panelHeight, setPanelHeight] = useState(loadPanelHeight)
-  const [panelWidths, setPanelWidths] = useState<Record<number, number>>(loadPanelWidths)
-
-  // Vertical resize state
-  const [vDragging, setVDragging] = useState(false)
-  const vDragStartY = useRef(0)
-  const vDragStartH = useRef(0)
-
-  // Horizontal resize state
-  const [hDragging, setHDragging] = useState(false)
-  const hDragIndex = useRef(-1)
-  const hDragStartX = useRef(0)
-  const hDragStartWidths = useRef<number[]>([])
-  const panelsContainerRef = useRef<HTMLDivElement>(null)
+  const [isDragging, setIsDragging] = useState(false)
+  const dragStartY = useRef(0)
+  const dragStartH = useRef(0)
 
   const isBrowser = !!window.__PIXEL_AGENTS_BROWSER__
   const isEmbed = !!window.__PIXEL_AGENTS_EMBED__
   const currentPort = window.__PIXEL_AGENTS_PORT__
-
-  // ── Fetch sessions ──────────────────────────────────────
 
   const fetchSessions = useCallback(async () => {
     try {
@@ -107,18 +71,18 @@ export function SessionPicker({ onHeightChange }: SessionPickerProps) {
   useEffect(() => {
     if (!isBrowser) return
     fetchSessions()
-    const interval = setInterval(fetchSessions, SESSION_POLL_INTERVAL_MS)
-    return () => clearInterval(interval)
+    const iv = setInterval(fetchSessions, SESSION_POLL_INTERVAL_MS)
+    return () => clearInterval(iv)
   }, [isBrowser, fetchSessions])
 
   // Clean stale pinned ports
   useEffect(() => {
     if (pinnedPorts.size === 0 || sessions.length === 0) return
-    const activePorts = new Set(sessions.map(s => s.port))
+    const live = new Set(sessions.map(s => s.port))
     let changed = false
     const next = new Set(pinnedPorts)
     for (const p of pinnedPorts) {
-      if (!activePorts.has(p)) { next.delete(p); changed = true }
+      if (!live.has(p)) { next.delete(p); changed = true }
     }
     if (changed) { setPinnedPorts(next); savePinnedPorts(next) }
   }, [sessions, pinnedPorts])
@@ -132,189 +96,89 @@ export function SessionPicker({ onHeightChange }: SessionPickerProps) {
     })
   }, [])
 
-  // ── Vertical resize (panel height) ─────────────────────
+  // ── Vertical resize ─────────────────────────────────────
 
-  const handleVResizeStart = useCallback((e: React.MouseEvent) => {
+  const onResizeDown = useCallback((e: React.MouseEvent) => {
     e.preventDefault()
-    setVDragging(true)
-    vDragStartY.current = e.clientY
-    vDragStartH.current = panelHeight
+    setIsDragging(true)
+    dragStartY.current = e.clientY
+    dragStartH.current = panelHeight
   }, [panelHeight])
 
   useEffect(() => {
-    if (!vDragging) return
+    if (!isDragging) return
     const onMove = (e: MouseEvent) => {
-      const h = Math.min(MAX_PANEL_HEIGHT, Math.max(MIN_PANEL_HEIGHT, vDragStartH.current + (e.clientY - vDragStartY.current)))
-      setPanelHeight(h)
-    }
-    const onUp = () => { setVDragging(false); savePanelHeight(panelHeight) }
-    window.addEventListener('mousemove', onMove)
-    window.addEventListener('mouseup', onUp)
-    return () => { window.removeEventListener('mousemove', onMove); window.removeEventListener('mouseup', onUp) }
-  }, [vDragging, panelHeight])
-
-  // ── Horizontal resize (panel widths) ───────────────────
-
-  const handleHResizeStart = useCallback((e: React.MouseEvent, index: number, widths: number[]) => {
-    e.preventDefault()
-    setHDragging(true)
-    hDragIndex.current = index
-    hDragStartX.current = e.clientX
-    hDragStartWidths.current = [...widths]
-  }, [])
-
-  useEffect(() => {
-    if (!hDragging) return
-    const onMove = (e: MouseEvent) => {
-      const container = panelsContainerRef.current
-      if (!container) return
-      const totalW = container.clientWidth
-      if (totalW === 0) return
-      const idx = hDragIndex.current
-      const deltaX = e.clientX - hDragStartX.current
-      const deltaPct = (deltaX / totalW) * 100
-      const ws = [...hDragStartWidths.current]
-      const newLeft = ws[idx] + deltaPct
-      const newRight = ws[idx + 1] - deltaPct
-      if (newLeft < MIN_PANEL_WIDTH_PCT || newRight < MIN_PANEL_WIDTH_PCT) return
-      ws[idx] = newLeft
-      ws[idx + 1] = newRight
-      // Write back to state — we'll map by port below
-      setPanelWidths(prev => {
-        const next = { ...prev }
-        // We need the pinned sessions list to map index → port.
-        // This is a bit indirect but works because the effect captures current pinnedSessions.
-        return next
-      })
-      // Direct DOM update for smooth dragging — state syncs on mouseup
-      const panels = container.children
-      for (let i = 0; i < ws.length; i++) {
-        const el = panels[i * 2] as HTMLElement | undefined // skip dividers (odd indices)
-        if (el) el.style.width = `${ws[i]}%`
-      }
-      hDragStartWidths.current = ws
+      setPanelHeight(Math.min(MAX_PANEL_HEIGHT, Math.max(MIN_PANEL_HEIGHT, dragStartH.current + (e.clientY - dragStartY.current))))
     }
     const onUp = () => {
-      setHDragging(false)
-      // Sync final widths to state + storage
-      const ws = hDragStartWidths.current
-      setPanelWidths(() => {
-        // Rebuild from current pinnedSessions
-        const next: Record<number, number> = {}
-        const pins = pinnedSessionsRef.current
-        for (let i = 0; i < pins.length; i++) {
-          if (i < ws.length) next[pins[i].port] = ws[i]
-        }
-        savePanelWidths(next)
-        return next
-      })
+      setIsDragging(false)
+      setPanelHeight(h => { savePanelHeight(h); return h })
     }
     window.addEventListener('mousemove', onMove)
     window.addEventListener('mouseup', onUp)
     return () => { window.removeEventListener('mousemove', onMove); window.removeEventListener('mouseup', onUp) }
-  }, [hDragging])
+  }, [isDragging])
 
-  // ── Compute pinned sessions ─────────────────────────────
-  // Include ALL pinned ports — the current session's iframe uses ?embed to prevent recursion
+  // ── Computed values ─────────────────────────────────────
+
+  // All pinned sessions show as panels (including current — iframe uses ?embed to avoid recursion)
   const pinnedSessions = sessions.filter(s => pinnedPorts.has(s.port))
-  const pinnedSessionsRef = useRef(pinnedSessions)
-  pinnedSessionsRef.current = pinnedSessions
-
   const visible = isBrowser && !isEmbed && sessions.length > 1
   const hasPanels = pinnedSessions.length > 0
-  const totalHeight = visible ? TAB_BAR_HEIGHT + (hasPanels ? panelHeight + RESIZE_HANDLE_SIZE : 0) : 0
+  const totalHeight = visible ? TAB_BAR_HEIGHT + (hasPanels ? panelHeight + 8 : 0) : 0
 
   useEffect(() => { onHeightChange?.(totalHeight) }, [totalHeight, onHeightChange])
 
+  // Embedded pages (loaded in iframes) don't show the session bar
   if (!visible) return null
 
-  // Compute width percentages for each pinned panel
-  const equalPct = pinnedSessions.length > 0 ? 100 / pinnedSessions.length : 100
-  const widths = pinnedSessions.map(s => {
-    const saved = panelWidths[s.port]
-    return saved !== undefined ? saved : equalPct
-  })
-  // Normalize to 100%
-  const sum = widths.reduce((a, b) => a + b, 0)
-  if (sum > 0 && Math.abs(sum - 100) > 0.5) {
-    const scale = 100 / sum
-    for (let i = 0; i < widths.length; i++) widths[i] *= scale
-  }
-
   return (
-    <div
-      style={{
-        position: 'absolute',
-        top: 0,
-        left: 0,
-        right: 0,
-        zIndex: 200,
-        display: 'flex',
-        flexDirection: 'column',
-        userSelect: (vDragging || hDragging) ? 'none' : undefined,
-      }}
-    >
-      {/* Tab bar */}
-      <div
-        style={{
-          display: 'flex',
-          alignItems: 'center',
-          gap: 0,
-          background: 'var(--pixel-bg)',
-          borderBottom: '2px solid var(--pixel-border)',
-          padding: '0 4px',
-          height: TAB_BAR_HEIGHT,
-          fontFamily: "'FS Pixel Sans', monospace",
-          fontSize: '18px',
-          overflow: 'hidden',
-          flexShrink: 0,
-        }}
-      >
+    <div style={{
+      position: 'absolute', top: 0, left: 0, right: 0, zIndex: 200,
+      display: 'flex', flexDirection: 'column',
+      userSelect: isDragging ? 'none' : undefined,
+    }}>
+      {/* ── Tab bar ── */}
+      <div style={{
+        display: 'flex', alignItems: 'center',
+        background: 'var(--pixel-bg)', borderBottom: '2px solid var(--pixel-border)',
+        padding: '0 4px', height: TAB_BAR_HEIGHT,
+        fontFamily: "'FS Pixel Sans', monospace", fontSize: '18px',
+        overflow: 'hidden', flexShrink: 0,
+      }}>
         {sessions.map((session) => {
           const isCurrent = session.port === currentPort
           const isPinned = pinnedPorts.has(session.port)
           const targetUrl = session.tunnelUrl || `http://localhost:${session.port}`
           return (
-            <div
-              key={session.pid}
-              style={{
-                display: 'flex',
-                alignItems: 'center',
-                height: '100%',
-                borderRight: '2px solid var(--pixel-border)',
-              }}
-            >
+            <div key={session.pid} style={{
+              display: 'flex', alignItems: 'center', height: '100%',
+              borderRight: '2px solid var(--pixel-border)',
+            }}>
               <button
                 onClick={() => { if (!isCurrent) window.location.href = targetUrl }}
                 style={{
                   padding: '2px 8px',
                   background: isCurrent ? 'var(--pixel-accent)' : 'transparent',
                   color: isCurrent ? '#fff' : 'var(--pixel-text-dim)',
-                  border: 'none',
-                  borderRadius: 0,
+                  border: 'none', borderRadius: 0,
                   cursor: isCurrent ? 'default' : 'pointer',
-                  fontFamily: "'FS Pixel Sans', monospace",
-                  fontSize: '18px',
-                  height: '100%',
-                  whiteSpace: 'nowrap',
+                  fontFamily: "'FS Pixel Sans', monospace", fontSize: '18px',
+                  height: '100%', whiteSpace: 'nowrap',
                 }}
               >
                 {session.workspace}
               </button>
               <button
                 onClick={() => togglePin(session.port)}
-                title={isPinned ? 'Unpin session panel' : 'Pin session panel'}
+                title={isPinned ? 'Unpin' : 'Pin to panel'}
                 style={{
                   padding: '2px 4px',
                   background: isPinned ? 'var(--pixel-accent)' : 'transparent',
                   color: isPinned ? '#fff' : 'var(--pixel-text-dim)',
-                  border: 'none',
-                  borderRadius: 0,
-                  cursor: 'pointer',
-                  fontFamily: "'FS Pixel Sans', monospace",
-                  fontSize: '14px',
-                  height: '100%',
-                  opacity: isPinned ? 1 : 0.6,
+                  border: 'none', borderRadius: 0, cursor: 'pointer',
+                  fontFamily: "'FS Pixel Sans', monospace", fontSize: '14px',
+                  height: '100%', opacity: isPinned ? 1 : 0.6,
                 }}
               >
                 {'\u{1F4CC}'}
@@ -324,161 +188,120 @@ export function SessionPicker({ onHeightChange }: SessionPickerProps) {
         })}
       </div>
 
-      {/* Pinned session panels */}
+      {/* ── CCTV Panel Grid ── */}
       {hasPanels && (
         <>
-          <div
-            ref={panelsContainerRef}
-            style={{
-              display: 'flex',
-              height: panelHeight,
-              background: '#000',
-              flexShrink: 0,
-            }}
-          >
-            {pinnedSessions.map((session, i) => {
-              const url = session.tunnelUrl || `http://localhost:${session.port}`
-              const embedUrl = url + (url.includes('?') ? '&' : '?') + 'embed=1'
-              return (
-                <PanelWithDivider
-                  key={session.pid}
-                  session={session}
-                  embedUrl={embedUrl}
-                  navigateUrl={url}
-                  width={widths[i]}
-                  showDivider={i < pinnedSessions.length - 1}
-                  onUnpin={() => togglePin(session.port)}
-                  onDividerDrag={(e) => handleHResizeStart(e, i, widths)}
-                  isAnyDragging={hDragging}
-                />
-              )
-            })}
+          <div style={{
+            display: 'flex', height: panelHeight,
+            background: '#0a0a14', flexShrink: 0,
+          }}>
+            {pinnedSessions.map((session, i) => (
+              <CCTVPanel
+                key={session.pid}
+                session={session}
+                isLast={i === pinnedSessions.length - 1}
+                onUnpin={() => togglePin(session.port)}
+                iframeDisabled={isDragging}
+              />
+            ))}
           </div>
 
-          {/* Vertical resize handle */}
+          {/* Resize handle */}
           <div
-            onMouseDown={handleVResizeStart}
+            onMouseDown={onResizeDown}
             style={{
-              height: RESIZE_HANDLE_SIZE,
-              background: vDragging ? 'var(--pixel-accent)' : 'var(--pixel-bg)',
+              height: 6, cursor: 'ns-resize', flexShrink: 0,
+              background: isDragging ? 'var(--pixel-accent)' : 'var(--pixel-bg)',
               borderBottom: '2px solid var(--pixel-border)',
-              cursor: 'ns-resize',
-              display: 'flex',
-              alignItems: 'center',
-              justifyContent: 'center',
-              flexShrink: 0,
+              display: 'flex', alignItems: 'center', justifyContent: 'center',
             }}
           >
-            <div style={{ width: 30, height: 2, background: 'var(--pixel-border)' }} />
+            <div style={{ width: 40, height: 2, background: 'var(--pixel-border)' }} />
           </div>
         </>
       )}
 
-      {/* Pointer-blocking overlay during drag to keep iframe from stealing mouse events */}
-      {(vDragging || hDragging) && (
-        <div style={{ position: 'fixed', inset: 0, zIndex: 9999, cursor: vDragging ? 'ns-resize' : 'ew-resize' }} />
-      )}
+      {/* Block iframes from stealing mouse during resize */}
+      {isDragging && <div style={{ position: 'fixed', inset: 0, zIndex: 9999, cursor: 'ns-resize' }} />}
     </div>
   )
 }
 
-// ── Panel sub-component ───────────────────────────────────
+// ── CCTV Panel ────────────────────────────────────────────
 
-interface PanelProps {
+function CCTVPanel({ session, isLast, onUnpin, iframeDisabled }: {
   session: Session
-  embedUrl: string
-  navigateUrl: string
-  width: number
-  showDivider: boolean
+  isLast: boolean
   onUnpin: () => void
-  onDividerDrag: (e: React.MouseEvent) => void
-  isAnyDragging: boolean
-}
+  iframeDisabled: boolean
+}) {
+  const [loaded, setLoaded] = useState(false)
+  const url = session.tunnelUrl || `http://localhost:${session.port}`
+  const embedUrl = url + (url.includes('?') ? '&' : '?') + 'embed=1'
 
-function PanelWithDivider({ session, embedUrl, navigateUrl, width, showDivider, onUnpin, onDividerDrag, isAnyDragging }: PanelProps) {
   return (
-    <>
-      <div
-        style={{
-          width: `${width}%`,
-          display: 'flex',
-          flexDirection: 'column',
-          minWidth: 0,
-          flexShrink: 0,
-          flexGrow: 0,
-        }}
-      >
-        {/* Panel header */}
-        <div
-          style={{
-            display: 'flex',
-            alignItems: 'center',
-            justifyContent: 'space-between',
-            padding: '1px 6px',
-            background: 'var(--pixel-bg)',
-            borderBottom: '1px solid var(--pixel-border)',
-            fontFamily: "'FS Pixel Sans', monospace",
-            fontSize: '14px',
-            color: 'var(--pixel-text-dim)',
-            flexShrink: 0,
-            height: 20,
-          }}
-        >
-          <span style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
-            {session.workspace}
-          </span>
-          <div style={{ display: 'flex', gap: 2, flexShrink: 0 }}>
-            <button
-              onClick={() => { window.location.href = navigateUrl }}
-              title="Go to this session"
-              style={{
-                background: 'transparent', border: 'none', color: 'var(--pixel-text-dim)',
-                cursor: 'pointer', padding: '0 2px', fontSize: '12px',
-                fontFamily: "'FS Pixel Sans', monospace",
-              }}
-            >
-              &#x2197;
-            </button>
-            <button
-              onClick={onUnpin}
-              title="Unpin"
-              style={{
-                background: 'transparent', border: 'none', color: 'var(--pixel-text-dim)',
-                cursor: 'pointer', padding: '0 2px', fontSize: '12px',
-                fontFamily: "'FS Pixel Sans', monospace",
-              }}
-            >
-              &#x2715;
-            </button>
-          </div>
+    <div style={{
+      flex: 1, display: 'flex', flexDirection: 'column', minWidth: 0,
+      borderRight: isLast ? 'none' : '2px solid var(--pixel-border)',
+    }}>
+      {/* Header */}
+      <div style={{
+        display: 'flex', alignItems: 'center', justifyContent: 'space-between',
+        padding: '0 6px', height: 22, flexShrink: 0,
+        background: '#16161e', borderBottom: '1px solid var(--pixel-border)',
+        fontFamily: "'FS Pixel Sans', monospace", fontSize: '14px',
+      }}>
+        <span style={{
+          color: '#8888aa', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap',
+        }}>
+          <span style={{ color: '#44ff44', marginRight: 4, fontSize: '10px' }}>{'\u25CF'}</span>
+          {session.workspace}
+        </span>
+        <div style={{ display: 'flex', gap: 4, flexShrink: 0 }}>
+          <button
+            onClick={() => { window.location.href = url }}
+            title="Switch to this session"
+            style={headerBtnStyle}
+          >
+            &#x2197;
+          </button>
+          <button onClick={onUnpin} title="Unpin" style={headerBtnStyle}>
+            &#x2715;
+          </button>
         </div>
-        {/* Embedded session iframe */}
+      </div>
+
+      {/* Feed */}
+      <div style={{ flex: 1, position: 'relative', background: '#0a0a14' }}>
+        {!loaded && (
+          <div style={{
+            position: 'absolute', inset: 0,
+            display: 'flex', alignItems: 'center', justifyContent: 'center',
+            fontFamily: "'FS Pixel Sans', monospace", fontSize: '16px',
+            color: '#444466',
+          }}>
+            Connecting...
+          </div>
+        )}
         <iframe
           src={embedUrl}
           title={`Session: ${session.workspace}`}
+          onLoad={() => setLoaded(true)}
           style={{
-            flex: 1,
-            width: '100%',
-            border: 'none',
-            background: '#000',
-            pointerEvents: isAnyDragging ? 'none' : 'auto',
+            width: '100%', height: '100%', border: 'none',
+            background: 'transparent',
+            pointerEvents: iframeDisabled ? 'none' : 'auto',
+            opacity: loaded ? 1 : 0,
           }}
         />
       </div>
-      {/* Horizontal divider between panels */}
-      {showDivider && (
-        <div
-          onMouseDown={onDividerDrag}
-          style={{
-            width: DIVIDER_SIZE,
-            cursor: 'ew-resize',
-            background: 'var(--pixel-border)',
-            flexShrink: 0,
-            position: 'relative',
-            zIndex: 1,
-          }}
-        />
-      )}
-    </>
+    </div>
   )
+}
+
+const headerBtnStyle: React.CSSProperties = {
+  background: 'transparent', border: 'none',
+  color: '#666688', cursor: 'pointer',
+  padding: '0 2px', fontSize: '12px',
+  fontFamily: "'FS Pixel Sans', monospace",
 }
