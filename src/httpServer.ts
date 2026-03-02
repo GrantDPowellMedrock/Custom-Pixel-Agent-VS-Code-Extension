@@ -28,6 +28,7 @@ function getBrowserShimScript(port: number): string {
 (function() {
   window.__PIXEL_AGENTS_BROWSER__ = true;
   window.__PIXEL_AGENTS_PORT__ = ${port};
+  window.__PIXEL_AGENTS_EMBED__ = new URLSearchParams(window.location.search).has('embed');
   // Shim acquireVsCodeApi for browser mode — postMessage routes through HTTP server
   window.acquireVsCodeApi = function() {
     return {
