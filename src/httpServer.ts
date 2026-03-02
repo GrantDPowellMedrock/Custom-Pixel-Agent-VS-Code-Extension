@@ -262,11 +262,10 @@ export class PixelAgentServer {
 	}
 
 	private serveStatic(url: string, res: http.ServerResponse): void {
-		// Map root to index.html
-		let filePath = url === '/' ? '/index.html' : url;
-
-		// Remove query string
-		filePath = filePath.split('?')[0];
+		// Remove query string first, then map root to index.html
+		let filePath = url.split('?')[0];
+		const isViewAll = filePath === '/view-all';
+		if (filePath === '/' || isViewAll) filePath = '/index.html';
 
 		// Resolve to dist/webview/ directory
 		const fullPath = path.join(this.distPath, 'webview', filePath);
@@ -299,8 +298,11 @@ export class PixelAgentServer {
 		// For index.html, inject the browser shim script
 		if (filePath === '/index.html') {
 			let html = fs.readFileSync(fullPath, 'utf-8');
-			// Inject shim before </head>
-			html = html.replace('</head>', getBrowserShimScript(this.port) + '</head>');
+			let shim = getBrowserShimScript(this.port);
+			if (isViewAll) {
+				shim = shim.replace('window.__PIXEL_AGENTS_BROWSER__ = true;', 'window.__PIXEL_AGENTS_BROWSER__ = true;\n  window.__PIXEL_AGENTS_VIEW_ALL__ = true;');
+			}
+			html = html.replace('</head>', shim + '</head>');
 			res.writeHead(200, { 'Content-Type': 'text/html' });
 			res.end(html);
 			return;

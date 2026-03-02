@@ -134,6 +134,8 @@ function App() {
 
   // Session picker height for offsetting overlays in browser mode
   const [sessionBarHeight, setSessionBarHeight] = useState(0)
+  const [viewAllActive, setViewAllActive] = useState(false)
+  const [uiHidden, setUiHidden] = useState(false)
 
   // Pin state — must be declared before useExtensionMessages which needs the callback
   const [pinnedNameIds, setPinnedNameIds] = useState<Set<number>>(new Set())
@@ -303,7 +305,8 @@ function App() {
 
   return (
     <div ref={containerRef} style={{ width: '100%', height: '100%', position: 'relative', overflow: 'hidden' }}>
-      <SessionPicker onHeightChange={setSessionBarHeight} />
+      <SessionPicker onHeightChange={setSessionBarHeight} onViewAllChange={setViewAllActive} />
+      {!viewAllActive && <>
       <style>{`
         @keyframes pixel-agents-pulse {
           0%, 100% { opacity: 1; }
@@ -330,8 +333,6 @@ function App() {
         ambianceSettings={ambianceSettings}
       />
 
-      <ZoomControls zoom={editor.zoom} onZoomChange={editor.handleZoomChange} topOffset={sessionBarHeight} />
-
       {/* Vignette overlay */}
       <div
         style={{
@@ -343,90 +344,158 @@ function App() {
         }}
       />
 
-      <BottomToolbar
-        isEditMode={editor.isEditMode}
-        onOpenClaude={editor.handleOpenClaude}
-        onToggleEditMode={editor.handleToggleEditMode}
-        onRefresh={handleRefresh}
-        isDebugMode={isDebugMode}
-        onToggleDebugMode={handleToggleDebugMode}
-        showMinimap={showMinimap}
-        onToggleMinimap={handleToggleMinimap}
-        alertSettings={alerts.alertSettings}
-        onAlertSettingsChange={alerts.setAlertSettings}
-        alertHistory={alerts.alertHistory}
-        onClearAlertHistory={alerts.clearHistory}
-        timelineEvents={timeline.events}
-        timelineTick={timeline.tick}
-        getAgentStats={timeline.getAgentStats}
-        getAllStats={timeline.getAllStats}
-        agentLabels={agentLabels}
-        ambianceSettings={ambianceSettings}
-        onAmbianceChange={handleAmbianceChange}
-        activeAgentNames={activeAgentNames}
-        rooms={roomState.rooms}
-        activeRoomId={roomState.activeRoomId}
-        agentRoomAssignments={roomState.agentRoomAssignments}
-        onSwitchRoom={handleSwitchRoom}
-        onCreateRoom={handleCreateRoom}
-        onDeleteRoom={handleDeleteRoom}
-        onRenameRoom={handleRenameRoom}
-      />
-
+      {/* Toasts always visible */}
       <ToastContainer toasts={alerts.toasts} onDismiss={alerts.dismissToast} topOffset={sessionBarHeight} />
 
-      {editor.isEditMode && editor.isDirty && (
-        <EditActionBar editor={editor} editorState={editorState} />
-      )}
+      {/* UI toggle button */}
+      <button
+        onClick={() => setUiHidden(h => !h)}
+        title={uiHidden ? 'Show UI' : 'Hide UI'}
+        style={{
+          position: 'absolute',
+          top: 10 + sessionBarHeight,
+          right: 10,
+          zIndex: 51,
+          width: 28,
+          height: 28,
+          display: 'flex',
+          alignItems: 'center',
+          justifyContent: 'center',
+          background: 'var(--pixel-bg)',
+          border: '2px solid var(--pixel-border)',
+          borderRadius: 0,
+          color: 'var(--pixel-text-dim)',
+          cursor: 'pointer',
+          fontFamily: "'FS Pixel Sans', monospace",
+          fontSize: '18px',
+          padding: 0,
+          boxShadow: 'var(--pixel-shadow)',
+          opacity: uiHidden ? 0.6 : 1,
+        }}
+      >
+        {uiHidden ? '\u25C0' : '\u25B6'}
+      </button>
 
-      {showRotateHint && (
-        <div
-          style={{
-            position: 'absolute',
-            top: 8,
-            left: '50%',
-            transform: editor.isDirty ? 'translateX(calc(-50% + 100px))' : 'translateX(-50%)',
-            zIndex: 49,
-            background: 'var(--pixel-hint-bg)',
-            color: '#fff',
-            fontSize: '20px',
-            padding: '3px 8px',
-            borderRadius: 0,
-            border: '2px solid var(--pixel-accent)',
-            boxShadow: 'var(--pixel-shadow)',
-            pointerEvents: 'none',
-            whiteSpace: 'nowrap',
-          }}
-        >
-          Press <b>R</b> to rotate
-        </div>
-      )}
+      {!uiHidden && <>
+        <ZoomControls zoom={editor.zoom} onZoomChange={editor.handleZoomChange} topOffset={sessionBarHeight + 38} />
 
-      {editor.isEditMode && (() => {
-        // Compute selected furniture color from current layout
-        const selUid = editorState.selectedFurnitureUid
-        const selColor = selUid
-          ? officeState.getLayout().furniture.find((f) => f.uid === selUid)?.color ?? null
-          : null
-        return (
-          <EditorToolbar
-            activeTool={editorState.activeTool}
-            selectedTileType={editorState.selectedTileType}
-            selectedFurnitureType={editorState.selectedFurnitureType}
-            selectedFurnitureUid={selUid}
-            selectedFurnitureColor={selColor}
-            floorColor={editorState.floorColor}
-            wallColor={editorState.wallColor}
-            onToolChange={editor.handleToolChange}
-            onTileTypeChange={editor.handleTileTypeChange}
-            onFloorColorChange={editor.handleFloorColorChange}
-            onWallColorChange={editor.handleWallColorChange}
-            onSelectedFurnitureColorChange={editor.handleSelectedFurnitureColorChange}
-            onFurnitureTypeChange={editor.handleFurnitureTypeChange}
-            loadedAssets={loadedAssets}
+        <BottomToolbar
+          isEditMode={editor.isEditMode}
+          onOpenClaude={editor.handleOpenClaude}
+          onToggleEditMode={editor.handleToggleEditMode}
+          onRefresh={handleRefresh}
+          isDebugMode={isDebugMode}
+          onToggleDebugMode={handleToggleDebugMode}
+          showMinimap={showMinimap}
+          onToggleMinimap={handleToggleMinimap}
+          alertSettings={alerts.alertSettings}
+          onAlertSettingsChange={alerts.setAlertSettings}
+          alertHistory={alerts.alertHistory}
+          onClearAlertHistory={alerts.clearHistory}
+          timelineEvents={timeline.events}
+          timelineTick={timeline.tick}
+          getAgentStats={timeline.getAgentStats}
+          getAllStats={timeline.getAllStats}
+          agentLabels={agentLabels}
+          ambianceSettings={ambianceSettings}
+          onAmbianceChange={handleAmbianceChange}
+          activeAgentNames={activeAgentNames}
+          rooms={roomState.rooms}
+          activeRoomId={roomState.activeRoomId}
+          agentRoomAssignments={roomState.agentRoomAssignments}
+          onSwitchRoom={handleSwitchRoom}
+          onCreateRoom={handleCreateRoom}
+          onDeleteRoom={handleDeleteRoom}
+          onRenameRoom={handleRenameRoom}
+        />
+
+        {editor.isEditMode && editor.isDirty && (
+          <EditActionBar editor={editor} editorState={editorState} />
+        )}
+
+        {showRotateHint && (
+          <div
+            style={{
+              position: 'absolute',
+              top: 8,
+              left: '50%',
+              transform: editor.isDirty ? 'translateX(calc(-50% + 100px))' : 'translateX(-50%)',
+              zIndex: 49,
+              background: 'var(--pixel-hint-bg)',
+              color: '#fff',
+              fontSize: '20px',
+              padding: '3px 8px',
+              borderRadius: 0,
+              border: '2px solid var(--pixel-accent)',
+              boxShadow: 'var(--pixel-shadow)',
+              pointerEvents: 'none',
+              whiteSpace: 'nowrap',
+            }}
+          >
+            Press <b>R</b> to rotate
+          </div>
+        )}
+
+        {editor.isEditMode && (() => {
+          // Compute selected furniture color from current layout
+          const selUid = editorState.selectedFurnitureUid
+          const selColor = selUid
+            ? officeState.getLayout().furniture.find((f) => f.uid === selUid)?.color ?? null
+            : null
+          return (
+            <EditorToolbar
+              activeTool={editorState.activeTool}
+              selectedTileType={editorState.selectedTileType}
+              selectedFurnitureType={editorState.selectedFurnitureType}
+              selectedFurnitureUid={selUid}
+              selectedFurnitureColor={selColor}
+              floorColor={editorState.floorColor}
+              wallColor={editorState.wallColor}
+              onToolChange={editor.handleToolChange}
+              onTileTypeChange={editor.handleTileTypeChange}
+              onFloorColorChange={editor.handleFloorColorChange}
+              onWallColorChange={editor.handleWallColorChange}
+              onSelectedFurnitureColorChange={editor.handleSelectedFurnitureColorChange}
+              onFurnitureTypeChange={editor.handleFurnitureTypeChange}
+              loadedAssets={loadedAssets}
+            />
+          )
+        })()}
+
+        <ToolOverlay
+          officeState={officeState}
+          agents={agents}
+          agentTools={agentTools}
+          subagentCharacters={subagentCharacters}
+          containerRef={containerRef}
+          zoom={editor.zoom}
+          panRef={editor.panRef}
+          onCloseAgent={handleCloseAgent}
+          pinnedNameIds={pinnedNameIds}
+          onTogglePinName={handleTogglePinName}
+        />
+
+        <Minimap
+          officeState={officeState}
+          zoom={editor.zoom}
+          panRef={editor.panRef}
+          containerRef={containerRef}
+          onPanChange={handleMinimapPanChange}
+          visible={showMinimap}
+          onClose={handleToggleMinimap}
+        />
+
+        {isDebugMode && (
+          <DebugView
+            agents={agents}
+            selectedAgent={selectedAgent}
+            agentTools={agentTools}
+            agentStatuses={agentStatuses}
+            subagentTools={subagentTools}
+            onSelectAgent={handleSelectAgent}
           />
-        )
-      })()}
+        )}
+      </>}
 
       <AgentLabels
         officeState={officeState}
@@ -439,40 +508,7 @@ function App() {
         subagentCharacters={subagentCharacters}
         pinnedNameIds={pinnedNameIds}
       />
-
-      <ToolOverlay
-        officeState={officeState}
-        agents={agents}
-        agentTools={agentTools}
-        subagentCharacters={subagentCharacters}
-        containerRef={containerRef}
-        zoom={editor.zoom}
-        panRef={editor.panRef}
-        onCloseAgent={handleCloseAgent}
-        pinnedNameIds={pinnedNameIds}
-        onTogglePinName={handleTogglePinName}
-      />
-
-      <Minimap
-        officeState={officeState}
-        zoom={editor.zoom}
-        panRef={editor.panRef}
-        containerRef={containerRef}
-        onPanChange={handleMinimapPanChange}
-        visible={showMinimap}
-        onClose={handleToggleMinimap}
-      />
-
-      {isDebugMode && (
-        <DebugView
-          agents={agents}
-          selectedAgent={selectedAgent}
-          agentTools={agentTools}
-          agentStatuses={agentStatuses}
-          subagentTools={subagentTools}
-          onSelectAgent={handleSelectAgent}
-        />
-      )}
+      </>}
     </div>
   )
 }
