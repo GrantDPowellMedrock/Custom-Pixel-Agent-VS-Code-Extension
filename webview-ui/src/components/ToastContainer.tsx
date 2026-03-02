@@ -12,18 +12,7 @@ import {
 interface ToastContainerProps {
   toasts: ToastNotification[]
   onDismiss: (id: string) => void
-}
-
-const containerStyle: React.CSSProperties = {
-  position: 'absolute',
-  top: 12,
-  right: TOAST_MARGIN_RIGHT_PX,
-  zIndex: 48,
-  display: 'flex',
-  flexDirection: 'column',
-  gap: TOAST_GAP_PX,
-  pointerEvents: 'none',
-  width: TOAST_WIDTH_PX,
+  topOffset?: number
 }
 
 function toastBg(eventType: AlertEventType): string {
@@ -134,11 +123,21 @@ function ToastItem({ toast, onDismiss }: { toast: ToastNotification; onDismiss: 
   )
 }
 
-export function ToastContainer({ toasts, onDismiss }: ToastContainerProps) {
+export function ToastContainer({ toasts, onDismiss, topOffset = 0 }: ToastContainerProps) {
   if (toasts.length === 0) return null
 
   return (
-    <div style={containerStyle}>
+    <div style={{
+      position: 'absolute',
+      top: 12 + topOffset,
+      right: TOAST_MARGIN_RIGHT_PX,
+      zIndex: 48,
+      display: 'flex',
+      flexDirection: 'column',
+      gap: TOAST_GAP_PX,
+      pointerEvents: 'none',
+      width: TOAST_WIDTH_PX,
+    }}>
       {toasts.map((toast) => (
         <ToastItem key={toast.id} toast={toast} onDismiss={onDismiss} />
       ))}

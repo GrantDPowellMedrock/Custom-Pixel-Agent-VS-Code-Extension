@@ -132,6 +132,9 @@ function App() {
   const alerts = useAlerts()
   const timeline = useActivityTimeline()
 
+  // Session picker height for offsetting overlays in browser mode
+  const [sessionBarHeight, setSessionBarHeight] = useState(0)
+
   // Pin state — must be declared before useExtensionMessages which needs the callback
   const [pinnedNameIds, setPinnedNameIds] = useState<Set<number>>(new Set())
   const pinnedLoadedRef = useRef(false)
@@ -300,7 +303,7 @@ function App() {
 
   return (
     <div ref={containerRef} style={{ width: '100%', height: '100%', position: 'relative', overflow: 'hidden' }}>
-      <SessionPicker />
+      <SessionPicker onHeightChange={setSessionBarHeight} />
       <style>{`
         @keyframes pixel-agents-pulse {
           0%, 100% { opacity: 1; }
@@ -327,7 +330,7 @@ function App() {
         ambianceSettings={ambianceSettings}
       />
 
-      <ZoomControls zoom={editor.zoom} onZoomChange={editor.handleZoomChange} />
+      <ZoomControls zoom={editor.zoom} onZoomChange={editor.handleZoomChange} topOffset={sessionBarHeight} />
 
       {/* Vignette overlay */}
       <div
@@ -370,7 +373,7 @@ function App() {
         onRenameRoom={handleRenameRoom}
       />
 
-      <ToastContainer toasts={alerts.toasts} onDismiss={alerts.dismissToast} />
+      <ToastContainer toasts={alerts.toasts} onDismiss={alerts.dismissToast} topOffset={sessionBarHeight} />
 
       {editor.isEditMode && editor.isDirty && (
         <EditActionBar editor={editor} editorState={editorState} />
