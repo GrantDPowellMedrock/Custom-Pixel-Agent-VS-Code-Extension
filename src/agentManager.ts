@@ -97,7 +97,15 @@ export function getProjectDirPath(cwd?: string): string | null {
 	if (!workspacePath) return null;
 	// Claude Code replaces :, \, /, and ~ (and possibly other special chars) with -
 	const dirName = workspacePath.replace(/[:\\/~]/g, '-');
-	return path.join(os.homedir(), '.claude', 'projects', dirName);
+	const exactPath = path.join(os.homedir(), '.claude', 'projects', dirName);
+	if (fs.existsSync(exactPath)) return exactPath;
+	// Exact encoding didn't match — fall back to segment-based matching.
+	// This handles encoding differences (WSL -mnt-c- vs VS Code c-- vs Terminal C--)
+	// where the agent was started from a different context than the current workspace.
+	const allPaths = getAllProjectDirPaths(cwd);
+	if (allPaths.length > 0) return allPaths[0];
+	// No match on disk yet — return the exact path so new agents can create it
+	return exactPath;
 }
 
 /**
