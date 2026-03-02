@@ -129,8 +129,11 @@ export function getAllProjectDirPaths(cwd?: string): string[] {
 		.replace(/^[a-zA-Z]:[\\\/]/, '')      // strip Windows drive prefix
 		.replace(/\\/g, '/');                  // normalize slashes
 	const segments = stripped.split('/').filter(s => s);
-	// Clean segments: remove special chars so "~Playground" becomes "Playground"
-	const cleanSegments = segments.map(s => s.replace(/[^a-zA-Z0-9-]/g, '')).filter(s => s.length > 0);
+	// Clean segments: strip ALL non-alphanumeric chars and lowercase.
+	// Claude encodes spaces/hyphens/tildes as '-', so "Pay Medrock" → "PayMedrock"
+	// and the dir name "Pay-Medrock" → "paymedrock". By collapsing both sides to
+	// pure alphanumeric lowercase we match regardless of encoding differences.
+	const cleanSegments = segments.map(s => s.replace(/[^a-zA-Z0-9]/g, '').toLowerCase()).filter(s => s.length > 0);
 
 	if (cleanSegments.length === 0) return [];
 
@@ -144,12 +147,16 @@ export function getAllProjectDirPaths(cwd?: string): string[] {
 				if (!fs.statSync(fullPath).isDirectory()) continue;
 			} catch { continue; }
 
-			// Check if all clean segments appear in the directory name in order
+			// Collapse dir name to alphanumeric lowercase for matching
+			const dirCollapsed = dir.replace(/[^a-zA-Z0-9]/g, '').toLowerCase();
+
+			// Check if all clean segments appear in the collapsed dir name in order
 			// This matches: -mnt-c-X-Files-Repos--Playground, c--X-Files-Repos--Playground, etc.
+			// and also: "Pay Medrock" workspace → "Pay-Medrock" in dir name
 			let matched = true;
 			let searchFrom = 0;
 			for (const seg of cleanSegments) {
-				const idx = dir.indexOf(seg, searchFrom);
+				const idx = dirCollapsed.indexOf(seg, searchFrom);
 				if (idx === -1) {
 					matched = false;
 					break;
